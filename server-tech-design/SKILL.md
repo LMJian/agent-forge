@@ -102,6 +102,9 @@ document update is not prior approval. Routine wording edits and internal refact
 contracts do not need another decision. Standalone design/review still does not start Harness or authorize
 product edits. When invoked by Harness, return the proposal to the owning stage: development uses
 its existing design approval gate; a review-only task records the real decision in its review report.
+When Harness owns the task, use its `design-check` on proposed/actual code and include the scan in
+existing approval evidence. Inspect unsupported files and semantic limits; this supplements design
+review and does not authorize code edits or replace the actual user decision.
 
 ### 2. Draft the overview and change scope first
 

@@ -109,7 +109,62 @@ for an existing diff. Keep the finding unresolved until the actual applicable us
 record its scope and evidence with the resolved finding. Review fixes still wait for approval of any
 new material contract before editing product code.
 
-The CLI verifies selected stage order, artifact freshness and recorded decisions; it cannot infer
-all API/storage semantics from arbitrary source files or authenticate a human behind a local note.
-The agent must detect and disclose the change and select the gate before acting. These rules also
-govern raw tool use outside the CLI; no claim of automatic source-level interception is warranted.
+## Automatic contract check
+
+Run `design-check` before declaring the scope unchanged and after related code or generated files
+change. It compares the pinned task `base_sha` with HEAD, staged, unstaged and untracked files.
+Rewriting the design document never replaces that baseline. Development and existing-diff reviews
+use the same scanner; review-only tasks still do not create development-stage history.
+
+The first version parses Go syntax with the local standard library, without loading modules or
+executing consumer code. It detects tagged/model struct fields, interface declarations, supported
+RPC signatures, HTTP registrations, storage calls, key/TTL definitions, and changes to functions
+containing authorization/retry/recovery markers. Generated Go files are included; `_test.go` is
+excluded. Proto/Thrift and SQL files are compared as comment/whitespace-normalized contracts, not
+semantically type-checked. Ambiguous tagged structs or storage calls need an explanation, not silent
+classification as harmless. Parser/tool failures block completion and delivery.
+
+For indirect persistence, configuration files or another language, declare additional paths in the
+consumer's existing `.harness/project.json`, for example:
+
+```json
+"contract_paths": {"storage": ["config/storage.json", "infra/persistence/**"], "flow": ["worker/policy.yaml"]}
+```
+
+These paths add coverage; they cannot exclude built-in Go/IDL/SQL checks. A declared file is
+conservatively compared as a whole contract. The report lists other changed files as `not_analyzed`;
+this is a coverage boundary, not proof that their behavior is unchanged. Review unsupported languages,
+indirect keys, read/write ownership and cost separately. Do not call a scan a complete design review.
+
+### Approve a proposal before editing product code
+
+1. Prepare local JSON under the task artifacts directory. Its `files` map contains repository-relative
+   names and proposed full file contents, or `null` for deletion. This is disposable design input;
+   it does not modify the product checkout or require a new branch/worktree.
+2. Run `design-check --proposal PROPOSAL.json --output .harness/runs/TASK/artifacts/SCAN.json`.
+   Exit 2 means detected unapproved changes or unknown coverage; retain the JSON report. Do not
+   relax the check to obtain exit 0. Plain `design-check` scans the actual checkout.
+3. Include proposal and scan in the existing approval report's `artifacts`. Add
+   `details.design_changes` with `scan`, `reason`, `interfaces`, `storage`, `impact` and `verification`.
+   `scan` is the report path; other fields explain the concrete design using the method above.
+   Explicitly state unchanged interfaces/storage when applicable.
+4. Submit through existing `design_approval`, wait for the actual user decision, then use existing
+   `approve`. Approval binds to the exact detected changes and evidence, without a second ledger.
+   An unrelated helper edit needs no new approval; another field, key, TTL or route needs a decision.
+
+For `start-review`, attach the same `details.design_changes` to its review report, with
+`approval: {"actor": "user", "note": "quote the actual applicable user decision"}`. Obtain the real
+decision first. The runtime rechecks the scan against actual code before closing review. Never fill
+this object from silence, a reviewer suggestion or a general implementation/push request.
+
+Implementation completion, review/integration completion, delivery stages, external adapters and the
+existing push gate re-scan actual code. Unapproved detected changes and parser failures block them
+even when tests pass or `findings` is empty. New scans cannot overwrite prior evidence; changing an
+approved artifact invalidates its use. After an implementation fix, recheck the affected scope.
+
+This is a Harness delivery guard, not an OS sandbox: it cannot stop direct edits or Git commands
+outside Harness. The optional pre-push hook can enforce the push gate when explicitly installed;
+never overwrite an existing hook or install one into a business repository without consent.
+Before-write enforcement needs a supported host tool hook and is not installed by this plugin.
+Local `actor`/`note` fields do not authenticate a human; actual conversation remains the approval
+source. Existing rules still govern raw tools; never manufacture user consent.

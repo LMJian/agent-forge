@@ -55,6 +55,9 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
             spec = state["config"][config_key][name]
         if kind == "adapter":
             require(name == stage and module is None, "Adapters run only in their matching stage")
+            if spec["effect"] == "external":
+                from .design_guard import enforce
+                enforce(workflow, state)
             if stage == "push":
                 from .gates import gate
                 gate(workflow)

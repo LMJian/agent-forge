@@ -15,7 +15,11 @@ from .storage import inside, read_json
 def gate(workflow: Workflow) -> dict:
     state = workflow.load()
     workflow.consistent(state)
+    from .design_guard import enforce
+    drift = enforce(workflow, state)
     require(state["stages"]["review"]["status"] == "done", "A completed review is required before push")
+    from .review_evidence import validate
+    validate(workflow, state, workflow.report_for(state, "review"), drift)
     elapsed = (datetime.now(timezone.utc) - datetime.fromisoformat(state["stages"]["review"]["ended_at"])).total_seconds()
     require(elapsed <= state["config"]["review_max_age_seconds"], "Review expired; rerun review before pushing")
     require(vcs.clean(workflow.root), "Working tree changed after review")

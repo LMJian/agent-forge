@@ -3,6 +3,13 @@
 Apply criteria only when the changed behavior makes them relevant. A recommendation should
 identify the trigger, the resulting failure and a concrete correction or verification gap.
 
+When a task needs a new full-repository code-coverage gate and the project/user has not specified
+one, use **85%** as the default minimum, not 95%. This is a default for configuring the actual
+coverage command, not an extra mandatory check for every task. Preserve explicitly configured
+project/CI thresholds unless the user authorizes changing them. Do not automatically rewrite a
+consumer script or treat an existing 95% check as passed at 85%. Incremental coverage and functional
+acceptance have separate requirements; this default does not lower them.
+
 Use [engineering budgets](engineering-budgets.md) for explicit applicability, workload,
 measured cost/retry/work/data-size bounds and retained-behavior regression. Inspect total
 chain cost and existing mechanisms before adding state, retries, dedup or shared-service changes.
@@ -29,6 +36,19 @@ Scale defensive code to the actual boundary. Validate untrusted input and requir
 inside trusted code, use established invariants and error handling. Recommend new retries,
 fallbacks, compatibility layers or abstractions only with a concrete failure or requirement.
 Recheck affected findings after a fix instead of restarting every review dimension.
+
+For changed batch/multiple-entity handling, check a mixed result: one item is denied or fails,
+another is valid. Preserve unrelated successful items unless the accepted operation is atomic.
+For a new/changed dependency-to-state decision, follow the call to its production producer,
+including unchanged repositories: distinguish a usable result, confirmed unavailability,
+successful empty result and query failure/timeout. An unknown query result must not silently
+become confirmed disabled, revoked or absent and trigger destructive state changes.
+Consumer mocks that directly return the expected enum do not verify this conversion.
+
+Use an independent oracle from the accepted requirement or protocol, not just existing code,
+test assertions or reference parity. Record sources, executed scenarios, actual mock boundaries
+and remaining critical gaps under [behavior review](behavior-review.md). Syntax hints select
+required assessments; they do not replace semantic review or require unrelated test matrices.
 
 Plans should be implementable and tie tasks to acceptance criteria. Review the complete relevant
 diff, partitioned when necessary. Missing coverage should remain visible. Independent review

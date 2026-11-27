@@ -160,6 +160,9 @@ def parser() -> argparse.ArgumentParser:
     export.add_argument("--output", required=True)
     commands.add_parser("install-git-hook")
     commands.add_parser("check-push")
+    drift = commands.add_parser("design-check", help="Scan actual contract drift against the pinned task baseline")
+    drift.add_argument("--proposal", help="JSON files map with proposed full contents/null deletions; does not edit product files")
+    drift.add_argument("--output", help="New immutable JSON artifact under this task's artifacts directory")
     search = commands.add_parser("knowledge-search")
     search.add_argument("query")
     search.add_argument("--limit", type=int, default=10)
@@ -268,6 +271,9 @@ def execute(args: argparse.Namespace) -> dict:
         return w.configure_flow(selected_options(args), args.reason)
     if cmd == "status":
         return w.status()
+    if cmd == "design-check":
+        from .design_guard import check
+        return check(w, args.output, args.proposal)
     if cmd == "next":
         return guidance.advance(w)
     if cmd == "submit":
@@ -373,6 +379,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = execute(args)
         print(json.dumps(result, indent=2, ensure_ascii=False))
+        if args.command == "design-check" and result.get("status") == "blocked":
+            return 2
         return 1 if result.get("status") in {"failed", "unresolved", "needs_configuration"} else 0
     except (HarnessError, OSError, ValueError, KeyError, TypeError) as error:
         print(json.dumps({"status": "blocked", "error": str(error)}, ensure_ascii=False), file=sys.stderr)

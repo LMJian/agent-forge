@@ -21,6 +21,9 @@ explicit user approval **before** affected implementation, including changes dis
 This applies even when the profile omits design approval. Development tasks select the existing
 gate; `start-review` uses the review-only procedure there. Reuse exact prior approval; ordinary
 internal refactors do not need repeated confirmation.
+Use `design-check` to compare actual or proposed contracts with the pinned baseline; do not rely on
+self-report alone. The shared reference defines prospective proposals, supported extraction and
+unknown coverage. Runtime completion/delivery gates recheck detected changes and their approval.
 
 ## Start or continue
 

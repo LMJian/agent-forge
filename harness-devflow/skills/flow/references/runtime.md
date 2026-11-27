@@ -118,6 +118,14 @@ Explicit `across_stages` policy extends that rule across stages. Declared inputs
 are rechecked at completion; another checkout's failure does not supersede an independent result.
 Module completion waits for that module's in-flight checks; an old pass cannot bypass them.
 
+Review also validates `details.behavior_review` for the conditional areas emitted in
+`design-check.review_requirements`, plus any applicable areas the reviewer adds. Concrete
+source/test anchors, an independent oracle, scenario outcomes, actual configured check receipts
+and mock boundaries are required for verified areas. Critical unknowns block review and the
+push gate even with empty findings. Source/test artifacts are snapshotted for freshness.
+See [behavior review](../../../references/behavior-review.md) for field names, inapplicability,
+external producer extracts and the limits of syntax hints and evidence validation.
+
 When existing behavior already satisfies acceptance, a module may submit `outcome: no_changes`
 with a concrete `reason`. Its checkout must equal the prepared baseline, and all normal task,
 acceptance and check requirements still apply. Otherwise `outcome` defaults to `implemented`

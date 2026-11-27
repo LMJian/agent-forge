@@ -278,6 +278,7 @@ class Workflow:
     def validate_report(self, state: dict, stage: str, source: str) -> tuple[dict, list[dict]]:
         path = inside(self.root, source)
         report = read_json(path)
+        require("_contract_approval" not in report, "Contract approval is runtime-owned; submit design_changes evidence")
         require(report.get("schema_version") == REPORT_SCHEMA and report.get("stage") == stage,
                 "Report schema_version or stage does not match")
         nonempty(report.get("summary"), "report.summary")
@@ -295,6 +296,18 @@ class Workflow:
                     "Unresolved blocker prevents stage completion")
         if stage in {"design_audit", "review"}:
             require("findings" in report, "An explicit findings array is required, including when empty")
+        from . import design_guard
+        grant = None
+        if stage == "design_approval" or stage == "review" and state["workflow"]["entry"] == "review":
+            grant, _ = design_guard.decision(self, state, report)
+            if grant and stage == "review":
+                approval = details["design_changes"].get("approval", {})
+                require(approval.get("actor") == "user", "Review-only contract changes need the actual user's decision")
+                nonempty(approval.get("note"), "design_changes.approval.note (quote the actual decision)")
+            if grant:
+                report["_contract_approval"] = grant
+        if stage in {"interfaces", "implement", "review", "integration", "push", "pr", "release", "deploy"}:
+            drift = design_guard.enforce(self, state, grant["ids"] if grant else ())
         if stage == "intake":
             from .engineering import validate_assessment
             validate_assessment(state, details)
@@ -357,6 +370,8 @@ class Workflow:
         elif stage in {"review", "integration"}:
             self.check_receipts(state, report, stage)
             if stage == "review":
+                from .review_evidence import validate as validate_behavior
+                artifacts = [*artifacts, *validate_behavior(self, state, report, drift)]
                 from .engineering import budget_digest, validate_assessment
                 planned = (self.report_for(state, "intake")["details"].get("engineering")
                            if state["stages"]["intake"]["status"] == "done" else None)
@@ -418,6 +433,8 @@ class Workflow:
                                                                for s in stage_order(state)[:stage_order(state).index(stage)]]})
             else:
                 item["ended_at"] = now()
+            if report.get("_contract_approval"):
+                item["contract_approval"] = report["_contract_approval"]
             if stage == "plan":
                 state["waves"] = report["details"]["waves"]
                 state["wave_index"] = 0

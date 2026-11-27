@@ -12,6 +12,18 @@ accepted design, enumerate interface/storage deltas and verify approval for each
 An unapproved delta blocks completion and delivery even if tests pass. Prepare a concrete proposal
 and obtain a decision; do not clear it by silently updating the design or adding the proposed fix.
 For `start-review`, preserve its review-only history and record the actual decision in the report.
+Run `design-check` on the whole actual diff, including generated/untracked files. Runtime completion
+rechecks contracts and approval even if `findings` is empty. Explain unsupported files and semantic
+limits; a passing syntax scan does not establish unchanged behavior.
+
+Apply the conditional [behavior review](../../references/behavior-review.md). Inspect
+`design-check.review_requirements`: changed loops require a partial-failure assessment;
+recognized dependency calls require tracing outcomes to the actual producer. Follow relevant
+unchanged repositories read-only when the conversion happens there. Add applicable risks the
+syntax scan misses. Record `details.behavior_review` with an independent oracle, concrete
+consumer/producer anchors, executed counterexamples and the actual mock boundary. A test that
+asserts the old behavior is not an independent oracle. Explain genuine inapplicability with
+code evidence; missing critical evidence blocks review even with passing checks and no findings.
 
 Reassess [engineering budgets](../../references/engineering-budgets.md) against the actual diff.
 Reuse intake's assessment when unchanged; supply `details.engineering` for corrections or

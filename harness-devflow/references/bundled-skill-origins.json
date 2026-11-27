@@ -12,7 +12,7 @@
       "scripts/collect_evidence.py": "a6366f0b4b90d570f03dedafd7f7df47713fb84b2ed93fa45097b30978ff03e6"
     },
     "server-tech-design": {
-      "SKILL.md": "e0e4f3b60b0fda0ee5c334439441a369f08f897b6255b20e206328cc956391e0",
+      "SKILL.md": "897e9cf7fe5dff83ba5d4c9693d6050c91ec38d4e957c1ebf6656b9c134c65e2",
       "evals/cases.json": "f5823896e460abab482a64d98bd63a8923a8190bc2cc1e7ccd895a24225c406e",
       "references/delivery.md": "d3566c7a4ff3f604d71a689d84d9c5b83bbf4a682449f6b726b87c5ef0252571",
       "references/diagram-checks.md": "a929c9070d9ef46934b9981cd001367af79669c5643990375df4d4aab8286bf3",

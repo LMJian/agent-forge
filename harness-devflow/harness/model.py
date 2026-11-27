@@ -189,8 +189,11 @@ def validate_command(spec: Any, label: str, *, adapter: bool = False) -> None:
 def validate_config(data: Any) -> dict:
     require(isinstance(data, dict) and data.get("schema_version") == CONFIG_SCHEMA,
             "Unsupported project configuration schema_version (expected 2); no automatic conversion")
-    require(not (set(data) - set(default_config())), "Unknown project configuration key")
+    require(not (set(data) - set(default_config()) - {"contract_paths"}), "Unknown project configuration key")
     config = {**default_config(), **data}
+    if "contract_paths" in config:
+        from .design_guard import validate_paths
+        validate_paths(config["contract_paths"])
     if config["base_ref"] is not None:
         nonempty(config["base_ref"], "base_ref")
         require(not config["base_ref"].startswith("-"), "base_ref cannot start with '-' ")

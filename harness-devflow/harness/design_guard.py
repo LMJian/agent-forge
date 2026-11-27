@@ -1,0 +1,317 @@
+"""Deterministic contract drift detection; approvals stay in existing stage evidence.
+
+This is a delivery gate, not an OS sandbox or an authenticated approval service.
+Go syntax is parsed without importing or executing consumer code. Opaque declared
+contract files require explicit review rather than a claim of semantic coverage.
+"""
+from __future__ import annotations
+
+import atexit
+from functools import lru_cache
+import fnmatch
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import uuid
+
+from . import git as vcs
+from .model import HarnessError, digest, nonempty, require, strings
+from .storage import atomic_json, inside, read_json, verify_snapshots
+
+
+MAX_FILE = 1024 * 1024
+MAX_TOTAL = 16 * MAX_FILE
+MAX_FILES = 500
+KINDS = ("interface", "storage", "flow")
+HELPER = Path(__file__).with_name("go_contracts.go")
+
+
+def validate_paths(value):
+    require(isinstance(value, dict) and set(value) <= set(KINDS), "contract_paths supports interface, storage and flow")
+    for kind, patterns in value.items():
+        strings(patterns, f"contract_paths.{kind}", empty=True)
+        for pattern in patterns:
+            require(not Path(pattern).is_absolute() and ".." not in Path(pattern).parts,
+                    "Contract patterns must stay inside the repository")
+
+
+def _hash(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _scanner_digest():
+    return digest([_hash(Path(__file__).read_text()), _hash(HELPER.read_text())])
+
+
+def _excluded(name):
+    return name.startswith((".harness/", ".artifacts/", ".git/")) or name.endswith("_test.go")
+
+
+def _names(root, base, proposal):
+    names = vcs.git(root, "diff", "--name-only", "--no-renames", "-z", base, "--", ".", *vcs.EXCLUDES, strip=False)
+    names += vcs.git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", ".", *vcs.EXCLUDES, strip=False)
+    result = sorted(set(names.split("\0")) | set(proposal))
+    result = [n for n in result if n and not _excluded(n)]
+    require(len(result) <= MAX_FILES, "Design scan exceeds 500 changed files; split the change or extend the bounded scanner")
+    return result
+
+
+def _source(root, base, name):
+    # A literal Git object path never invokes filters or checks out another branch.
+    tree = vcs.git(root, "ls-tree", "-l", base, "--", f":(literal){name}").strip()
+    old = None
+    if tree:
+        info = tree.split("\t", 1)[0].split()
+        require(info[0] not in {"160000", "120000"} and info[1] == "blob",
+                f"Baseline submodule/symlink needs a separate contract scan: {name}")
+        require(int(info[3]) <= MAX_FILE, f"Baseline contract input exceeds limit: {name}")
+        old = vcs.git(root, "show", f"{base}:{name}", strip=False)
+    path = root / name
+    require(not path.is_symlink() and not any(p.is_symlink() for p in path.parents if p.is_relative_to(root)),
+            f"Contract scan cannot follow symlinks: {name}")
+    if path.exists():
+        require(path.is_file() and path.stat().st_size <= MAX_FILE, f"Contract input is not a bounded file: {name}")
+        new = path.read_text(encoding="utf-8")
+    else:
+        new = None
+    return old, new
+
+
+@lru_cache(maxsize=1)
+def _go_binary():
+    go = shutil.which("go")
+    require(go, "Go contract scan requires a local Go toolchain; coverage is unknown, not passed")
+    directory = tempfile.mkdtemp(prefix="harness-contract-parser-")
+    atexit.register(shutil.rmtree, directory, ignore_errors=True)
+    target = Path(directory) / ("parser.exe" if os.name == "nt" else "parser")
+    env = {**os.environ, "GOTOOLCHAIN": "local", "GO111MODULE": "off", "GOWORK": "off", "GOPROXY": "off"}
+    build = subprocess.run([go, "build", "-o", str(target), str(HELPER)], cwd=directory,
+                           env=env, capture_output=True, timeout=60)
+    require(build.returncode == 0, "Go contract parser could not build with the local toolchain")
+    return target
+
+
+def _parse_go(files):
+    if not files:
+        return {}
+    run = subprocess.run([str(_go_binary())], input=json.dumps({"files": files}), text=True,
+                         capture_output=True, timeout=30)
+    require(run.returncode == 0 and len(run.stdout.encode()) <= 32 * MAX_FILE,
+            "Go contract parser failed or exceeded its output budget")
+    return json.loads(run.stdout)
+
+
+def _tokens(text):
+    tokens, index = [], 0
+    while index < len(text):
+        char = text[index]
+        if char.isspace():
+            index += 1
+            continue
+        if text.startswith(("//", "--"), index):
+            end = text.find(chr(10), index)
+            index = len(text) if end < 0 else end
+            continue
+        if text.startswith("/*", index):
+            end = text.find("*/", index + 2)
+            require(end >= 0, "Unterminated contract comment; coverage is unknown")
+            index = end + 2
+            continue
+        start = index
+        if char in (chr(34), chr(39), chr(96)):
+            index += 1
+            while index < len(text):
+                if text[index] == chr(92) and char != chr(96):
+                    index += 2
+                    continue
+                if text[index] == char:
+                    if char == chr(39) and index + 1 < len(text) and text[index + 1] == char:
+                        index += 2
+                        continue
+                    index += 1
+                    break
+                index += 1
+            else:
+                raise HarnessError("Unterminated contract string; coverage is unknown")
+        elif char.isalnum() or char == "_":
+            index += 1
+            while index < len(text) and (text[index].isalnum() or text[index] == "_"):
+                index += 1
+        else:
+            index += 1
+        tokens.append(text[start:index])
+    return " ".join(tokens)
+
+
+def scan(workflow, state, proposal_path=None):
+    root, base = workflow.root, state["base_sha"]
+    require(vcs.git(root, "rev-parse", "--verify", f"{base}^{{commit}}") == base, "Design baseline is not a pinned commit")
+    paths = state["config"].get("contract_paths", {})
+    validate_paths(paths)
+    proposal, proposal_ref = {}, None
+    if proposal_path:
+        file = inside(root, proposal_path)
+        require(file.stat().st_size <= MAX_TOTAL, "Proposal exceeds the 16MiB budget")
+        proposal = read_json(file).get("files")
+        require(isinstance(proposal, dict) and len(proposal) <= MAX_FILES, "Proposal needs a bounded files map")
+        for name, value in proposal.items():
+            require(isinstance(name, str) and name and not Path(name).is_absolute() and ".." not in Path(name).parts,
+                    "Proposal file names must be repository-relative")
+            require(value is None or isinstance(value, str) and len(value.encode()) <= MAX_FILE, "Invalid proposed file")
+            require(not _excluded(name), "Proposal cannot alter Harness evidence or excluded test files")
+        proposal_ref = {"path": file.relative_to(root).as_posix(), "sha256": _hash(file.read_text())}
+    fingerprint = vcs.fingerprint(root)
+    inputs, go, opaque, ignored, total = {}, {}, {}, [], 0
+    errors = []
+    for name in _names(root, base, proposal):
+        suffix = Path(name).suffix
+        declared = [kind for kind, patterns in paths.items() if any(fnmatch.fnmatchcase(name, pat) for pat in patterns)]
+        if suffix not in {".go", ".proto", ".thrift", ".sql"} and not declared:
+            ignored.append(name)
+            continue
+        try:
+            old, new = _source(root, base, name)
+            new = proposal.get(name, new)
+            total += sum(len(s.encode()) for s in (old, new) if s is not None)
+            require(total <= MAX_TOTAL, "Design scan exceeds the 16MiB input budget")
+            inputs[name] = {"before": _hash(old) if old is not None else None,
+                            "after": _hash(new) if new is not None else None}
+            if old == new:
+                continue
+            if suffix == ".go":
+                for side, value in (("before", old), ("after", new)):
+                    if value is not None:
+                        go[side+":"+name] = value
+            if suffix != ".go" or declared:
+                kinds = declared or ["storage" if suffix == ".sql" else "interface"]
+                opaque[name] = (kinds, old, new)
+        except (HarnessError, UnicodeError, OSError) as error:
+            errors.append({"path": name, "reason": str(error)[:240]})
+    extracted = {}
+    try:
+        extracted = _parse_go(go)
+    except (HarnessError, OSError, ValueError, subprocess.SubprocessError) as error:
+        errors.append({"path": "*.go", "reason": str(error)[:240]})
+    changes, review_requirements = [], {}
+    def compare(name, before, after):
+        for key in sorted(set(before) | set(after)):
+            a, b = before.get(key), after.get(key)
+            if a == b:
+                continue
+            kind, symbol = key
+            record = {"path": name, "kind": kind, "symbol": symbol,
+                      "before": _hash(a) if a is not None else None,
+                      "after": _hash(b) if b is not None else None}
+            record["id"] = digest(record)
+            changes.append(record)
+    for name in inputs:
+        if not name.endswith(".go"):
+            continue
+        sides = []
+        for side in ("before", "after"):
+            data = extracted.get(side+":"+name, {})
+            if data.get("error"):
+                errors.append({"path": name, "side": side, "reason": data["error"]})
+            entries = {}
+            for item in data.get("entries") or []:
+                key = item["kind"], item["symbol"]
+                require(key not in entries, f"Duplicate contract symbol requires investigation: {name}:{key}")
+                entries[key] = item["value"]
+            sides.append(entries)
+        compare(name, *sides)
+        before = {f["symbol"]: f for f in extracted.get("before:"+name, {}).get("review", [])}
+        after = {f["symbol"]: f for f in extracted.get("after:"+name, {}).get("review", [])}
+        for symbol in sorted(before.keys() | after.keys()):
+            a, b = before.get(symbol, {}), after.get(symbol, {})
+            if a.get("value") == b.get("value"):
+                continue
+            for risk in sorted(set(a.get("risks", [])) | set(b.get("risks", []))):
+                review_requirements.setdefault(risk, []).append({"path": name, "symbol": symbol})
+    for name, (kinds, old, new) in opaque.items():
+        try:
+            compare(name, {(kind, "file_contract"): _tokens(old) for kind in kinds} if old is not None else {},
+                          {(kind, "file_contract"): _tokens(new) for kind in kinds} if new is not None else {})
+        except HarnessError as error:
+            errors.append({"path": name, "reason": str(error)[:240]})
+    require(vcs.fingerprint(root) == fingerprint, "Code changed during design scan; rerun against stable inputs")
+    result = {"schema_version": 1, "base_sha": base, "fingerprint": fingerprint,
+              "scanner_digest": _scanner_digest(),
+              "policy_digest": digest(paths), "proposal": proposal_ref, "inputs": inputs,
+              "changes": changes, "errors": errors,
+              "review_requirements": review_requirements,
+              "coverage": {"supported": ["Go syntax", "Proto/Thrift contract files", "SQL", "declared contract paths"],
+                           "not_analyzed": ignored, "limits": "Semantic behavior, indirect keys/TTL and unsupported languages need review"}}
+    result["contract_digest"] = digest({key: result[key] for key in
+                                        ("base_sha", "scanner_digest", "policy_digest", "changes", "errors")})
+    return result
+
+
+def approved_ids(workflow, state):
+    allowed = set()
+    policy, scanner = digest(state["config"].get("contract_paths", {})), _scanner_digest()
+    stage_sets = [state["stages"], *(h["stages"] for h in state["history"] if "stages" in h)]
+    for stages in stage_sets:
+        for name in ("design_approval", "review"):
+            item = stages.get(name, {})
+            if item.get("status") != "done" or not item.get("contract_approval"):
+                continue
+            try:
+                verify_snapshots(workflow.root, item["evidence"])
+                grant = item["contract_approval"]
+                if (grant["base_sha"] == state["base_sha"] and grant.get("scanner_digest") == scanner and
+                        grant["policy_digest"] == policy):
+                    allowed.update(grant["ids"])
+            except (HarnessError, KeyError):
+                continue  # Stale approval is not permission; current scan remains blocked.
+    return allowed
+
+
+def decision(workflow, state, report):
+    details = report.get("details", {}).get("design_changes")
+    if details is None:
+        return None, []
+    require(isinstance(details, dict), "details.design_changes must be an object")
+    for field in ("reason", "interfaces", "storage", "impact", "verification"):
+        nonempty(details.get(field), f"design_changes.{field}")
+    path = nonempty(details.get("scan"), "design_changes.scan")
+    saved = read_json(inside(workflow.root, path))
+    actual = scan(workflow, state, (saved.get("proposal") or {}).get("path"))
+    require(saved.get("contract_digest") == actual["contract_digest"] and saved.get("proposal") == actual["proposal"],
+            "Design scan/proposal changed; generate a new scan and decision packet")
+    require(not actual["errors"], "Unparsed contract inputs must be fixed before approval")
+    evidence = [path, *([actual["proposal"]["path"]] if actual["proposal"] else [])]
+    require(set(evidence) <= set(report["artifacts"]), "Scan and proposal must be declared approval artifacts")
+    grant = {"ids": [c["id"] for c in actual["changes"]], "base_sha": actual["base_sha"],
+             "policy_digest": actual["policy_digest"], "contract_digest": actual["contract_digest"],
+             "scanner_digest": actual["scanner_digest"]}
+    return grant, evidence
+
+
+def enforce(workflow, state, extra_ids=()):
+    result = scan(workflow, state)
+    allowed = approved_ids(workflow, state) | set(extra_ids)
+    pending = [c for c in result["changes"] if c["id"] not in allowed]
+    require(not result["errors"], f"Design coverage is unknown: {result['errors'][:3]}; run design-check")
+    require(not pending, "Unapproved design drift blocks completion/delivery: " +
+            "; ".join(f"{c['kind']} {c['path']}:{c['symbol']}" for c in pending[:5]) +
+            ". Run design-check and submit a concrete design_approval (review-only: record the actual user decision).")
+    return result
+
+
+def check(workflow, output=None, proposal=None):
+    state = workflow.load()
+    result = scan(workflow, state, proposal)
+    allowed = approved_ids(workflow, state)
+    result["unapproved"] = [c["id"] for c in result["changes"] if c["id"] not in allowed]
+    result["status"] = "blocked" if result["errors"] or result["unapproved"] else "pass"
+    target = inside(workflow.root, output) if output else workflow.directory / "artifacts" / f"design-scan-{uuid.uuid4().hex}.json"
+    require(target.is_relative_to(workflow.directory / "artifacts") and not target.exists(),
+            "Write each design scan to a new task artifact; do not overwrite accepted evidence")
+    atomic_json(target, result)
+    return {"status": result["status"], "report": str(target), "base_sha": result["base_sha"],
+            "changes": result["changes"], "errors": result["errors"], "unapproved": result["unapproved"],
+            "coverage": result["coverage"], "review_requirements": result["review_requirements"]}

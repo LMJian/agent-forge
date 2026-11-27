@@ -15,6 +15,9 @@ consequential mechanisms: stop the affected work, revise the backend design usin
 select/reopen the existing approval route and obtain explicit user approval. Neither autonomous
 execution nor a bug-fix request authorizes undisclosed contract changes. Continue independent work
 while waiting. If a review fix introduces such a change, use the same process.
+Use `design-check --proposal FILE` on proposed full-content files before the affected edit; include
+its immutable scan in existing design approval. Re-run `design-check` after editing or generation.
+A blocked scan is a decision/coverage gap, not a failed test to bypass.
 
 ## Prepare and implement
 
