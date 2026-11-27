@@ -1,0 +1,115 @@
+# Explain and approve material design changes
+
+Apply this contract before implementation and whenever the proposed solution changes. It applies
+to every profile, autonomous work, generated code, adapters and review fixes. An optional workflow
+stage does not make the user's approval optional for the changes below.
+
+## What needs approval
+
+Compare the proposal with the latest **explicitly accepted** scope and design, not only with HEAD
+or a document rewritten to match the code. Obtain approval before introducing or changing:
+
+- An externally used HTTP/RPC/tool/callback interface: addition, removal, route, parameters,
+  response, errors, authentication, authorization or observable semantics. Keeping the same
+  signature does not make a changed contract internal.
+- Product persistence or shared request state: tables, columns, stored JSON fields, indexes, ABase/Redis keys,
+  key composition, environment sharing, TTL, encoding/encryption, or read/write ownership and
+  lifecycle. A new field in an existing value is still a storage change; so is an ephemeral
+  cache/receipt when other requests depend on it.
+- A consequential flow or responsibility change: cross-service dependencies, new state machines,
+  retries, deduplication, recovery, compatibility or rollout mechanisms that change accepted
+  behavior, operational work or material read/write/fanout cost.
+
+Only the unapproved delta needs a new decision. An actual prior approval covering the concrete
+design remains valid. "Implement it", "fix the bugs", "tests passed, push", autonomy, a reviewer's
+suggestion and silence do not approve an undisclosed design expansion. If scope is unclear,
+prepare the proposal and ask; do not infer consent from an implementation request.
+
+Internal helper extraction, renaming and tests that preserve contracts, storage and accepted
+behavior may proceed. Do not create approval requests for routine steps or repeat settled choices.
+
+## Give the user a reviewable proposal
+
+For backend changes, use the bundled [server-tech-design](../skills/server-tech-design/SKILL.md)
+method, including its writing, contract and diagram guidance. The Codex decision packet can carry
+this design; no duplicate document is required. Follow the user's chosen destination and preserve
+an existing document's chapter order. Prepare the concrete content before requesting approval.
+
+Keep the explanation short and understandable, with enough detail to decide:
+
+1. **Why:** the concrete failure or requirement; why an existing capability cannot satisfy it.
+   Recheck reuse and necessity before proposing new state, interfaces or recovery machinery.
+2. **Scope:** affected repositories/services, what changes and what is reused. Identify interface
+   and storage changes explicitly, including deletions. State "接口无变更" or "存储无变更" when
+   applicable, rather than leaving the reader to guess.
+3. **Contracts:** name each affected endpoint and show changed inputs/outputs and behavior;
+   name storage keys/tables and show changed fields/types, lifetime and reader/writer. Use an
+   annotated struct or a small before/after example for nested data. A filename list or "add a
+   field" is insufficient; neither is a full unrelated schema dump.
+4. **Flow and impact:** explain the order of calls/state changes and relevant failure paths.
+   Update affected flow/sequence diagrams when responsibilities, ordering or recovery change;
+   a simple field change need not create a new diagram. Cover existing data/callers, cost and
+   deployment/rollback consequences where applicable. Do not add compatibility speculatively.
+5. **Verification and decision:** state observable tests and any unresolved trade-off; name the
+   exact proposed change the user is being asked to approve. Distinguish planned from passed tests.
+
+An approval message can summarize and link the prepared design, but cannot replace it with one
+or two vague progress sentences. Use plain Chinese, concrete subjects and actions; scale detail
+to the actual change. Keep old/new comparisons in a short approval note; the final technical
+design describes the chosen solution coherently, without retaining superseded paths as active.
+
+For example: "目前停用后 Gateway 会关订阅，但 Task 仍显示有效。建议由 Task 收到事件时复用
+GetConnectorAccess 检查，拦截后沿用暂停和退订；Gateway 只保留设备授权校验。改动涉及 Task 和
+Gateway，接口和存储结构均不变。下方时序说明检查、暂停、退订的顺序；验证停用、卸载和设备撤权。"
+If the proposal actually needs a new field or API, describe its concrete contract too.
+
+## Stop before the affected implementation
+
+The following gate sequence applies to development tasks. For `start-review`, use the
+review-only procedure below; that entry intentionally excludes development stages.
+
+1. Read the accepted design and inspect the relevant current code. Prepare a local revision and
+   concise decision note. While awaiting a decision, continue only independent work and read-only
+   investigation. Do not first implement/generate the affected API, write a migration, run a mutating
+   adapter or change business data/configuration. Isolated disposable probes may establish feasibility
+   without introducing the proposed contract into product code or affecting shared systems.
+2. Reuse the existing `design_approval` gate; do not add a parallel approval ledger. For Codex, enable
+   it with `configure-flow --enable design_approval --reason '...'`. For other profiles, select both
+   `design` and `design_approval` when needed. Do not weaken other selected stages or change branches.
+   In an existing task, inspect `status` after configuration: selecting an earlier stage invalidates
+   downstream results. If a command is in flight, reconcile it before changing the workflow.
+3. For a changed Codex decision packet, `reopen intake --reason '...'`, revise its artifacts, scope,
+   tasks and tests, then submit it and run `next`. For a separate design route, reopen `design` (or
+   `intake` if acceptance/module scope changes), revise the owning sections and complete selected
+   downstream design stages. Submit the concrete design approval result when requested. The runtime
+   must reach `waiting_human` before affected implementation continues. Preserve prior artifacts
+   as history; do not edit an accepted report in place or copy an old approval to a new revision.
+4. Present the proposal and wait for an explicit decision. Record `approve design_approval --actor user
+   --note '<actual applicable decision>'` only after receiving it. Quote the real decision and name
+   the approved artifact/revision or bounded change. Never self-approve. Reuse approval already given
+   for this exact proposal without asking again. Submission to an external approval system grants
+   no right to approve or publish there.
+5. Continue via `next`, preserving unrelated edits and the authorized checkout. Replan only affected
+   work and refresh evidence invalidated by the change. Update the design's text, schemas, examples
+   and affected diagrams together; do not wait until implementation or deployment is complete.
+
+## Review and existing diffs
+
+Before completing review or delivery, compare the actual diff (including generated files and stored
+value definitions) with the accepted proposal. Report interface/storage changes and their approval
+evidence explicitly, even when tests pass. An unapproved material delta blocks completion/push/deploy;
+prepare the missing design and ask for a decision, preserving the existing code for review. Do not
+silently roll it back, backdate approval, or rewrite the design to imply prior consent.
+
+`start-review` deliberately has no development-stage history. Keep it that way: provide the concrete
+proposal as a review artifact and record the real user decision in that report before clearing the
+blocker. Missing design/approval is an unknown, not evidence that there were no contract changes.
+Do not enable `design`/`design_approval` or manufacture historical implementation/approval records
+for an existing diff. Keep the finding unresolved until the actual applicable user decision arrives;
+record its scope and evidence with the resolved finding. Review fixes still wait for approval of any
+new material contract before editing product code.
+
+The CLI verifies selected stage order, artifact freshness and recorded decisions; it cannot infer
+all API/storage semantics from arbitrary source files or authenticate a human behind a local note.
+The agent must detect and disclose the change and select the gate before acting. These rules also
+govern raw tool use outside the CLI; no claim of automatic source-level interception is warranted.

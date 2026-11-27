@@ -12,6 +12,12 @@ Codex retains conversation continuity and execution permissions. The optional `h
 command exports Harness project references, not Codex chat state; normal resumes use `next`.
 Read receipts via `ack-context` are optional and are not a second context-management loop.
 
+All stages obey [design changes](../../../references/design-changes.md) before a material
+interface/storage/flow mutation, including implementation and verification fixes. Development
+tasks select the existing design approval gate; `start-review` records the concrete proposal and
+actual decision in its review report without adding development stages. A stage being
+optional, checks passing or a delivery request does not authorize an undisclosed design change.
+
 ## State and paths
 
 ```text

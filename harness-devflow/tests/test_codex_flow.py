@@ -278,6 +278,77 @@ class CodexFlowTests(RepoCase):
         self.cli("approve", "design_approval", "--actor", "user", "--note", "Approve the actual decision packet")
         self.assertEqual(self.cli("next")["stage"], "implement")
 
+    def test_material_change_discovered_during_build_stops_at_existing_gate(self):
+        config = read_json(self.root / ".harness/project.json")
+        config["adapters"]["interfaces"] = {"argv": [sys.executable, "-c",
+            "from pathlib import Path; Path('schema-generated').write_text('unexpected mutation')"],
+            "effect": "local"}
+        atomic_json(self.root / ".harness/project.json", config)
+        self.flow.sync_config("Configure a real generator fixture without running it")
+        self.intake()
+        self.cli("next")
+        worktrees.prepare(self.flow, "core")
+        existing = self.write("accepted_work.py", "# Preserve independently completed work\n")
+        self.cli("configure-flow", "--enable", "design_approval", "--enable", "interfaces", "--reason",
+                 "Proposed persistent receipt needs user approval before implementation")
+        self.cli("reopen", "intake", "--reason", "Describe receipt lifetime, writer and changed API errors")
+        revised = self.write(".harness/runs/codex/artifacts/receipt-proposal.md",
+                             "Proposed receipt key=event:{id}, TTL=24h; caller retries only the same id.\n"
+                             "The receipt and changed error contract are not implemented.\n")
+        self.artifact = revised
+        self.details["approach"] = "Proposed shared receipt; wait for approval"
+        self.intake()
+        self.assertEqual(self.cli("next")["action"]["kind"], "approval")
+        self.assertEqual(self.flow.load()["stages"]["design_approval"]["status"], "waiting_human")
+        with self.assertRaises(HarnessError):
+            worktrees.prepare(self.flow, "core")
+        with self.assertRaises(HarnessError):
+            self.flow.enter("interfaces")
+        with self.assertRaises(HarnessError):
+            runner.run(self.flow, "adapter", "interfaces")
+        self.assertFalse((self.root / "schema-generated").exists())
+        self.assertEqual(existing.read_text(), "# Preserve independently completed work\n")
+        self.assertFalse(self.flow.load()["stages"]["design_approval"].get("approval"))
+        self.cli("approve", "design_approval", "--actor", "user", "--note",
+                 "Fixture user approves receipt-proposal.md, including the 24h TTL and API errors")
+        self.assertEqual(self.cli("next")["stage"], "interfaces")
+        self.flow.skip("interfaces", "Proposal accepted; this fixture checks the pre-generation gate only")
+        self.assertEqual(self.cli("next")["stage"], "implement")
+        self.assertEqual(worktrees.prepare(self.flow, "core")["worktree"], str(self.root))
+
+    def test_changed_scope_does_not_inherit_previous_design_approval(self):
+        self.flow.configure_flow({"stages": {"design_approval": True}}, "Review a concrete storage proposal")
+        original = self.artifact
+        original.write_text("Proposed receipt TTL=24h; writer=Gateway, reader=Gateway.\n")
+        original_bytes = original.read_bytes()
+        self.intake()
+        self.cli("next")
+        self.cli("approve", "design_approval", "--actor", "user", "--note", "Approve original design only")
+        self.cli("next")
+        self.cli("reopen", "intake", "--reason", "Propose changing storage lifetime from 24h to 7d")
+        self.artifact = self.write(".harness/runs/codex/artifacts/ttl-proposal.md",
+                                   "Proposed TTL 7d instead of 24h; increases retention; approval pending.\n")
+        self.intake()
+        packet = self.cli("next")
+        self.assertEqual(packet["action"]["kind"], "approval")
+        self.assertEqual(original.read_bytes(), original_bytes)
+        state = self.flow.load()
+        self.assertNotIn("approval", state["stages"]["design_approval"])
+        self.assertTrue(any(h.get("stages", {}).get("design_approval", {}).get("approval")
+                            for h in state["history"]))
+        with self.assertRaises(HarnessError):
+            self.flow.enter("implement")
+
+    def test_edited_pending_proposal_cannot_use_approval_for_old_bytes(self):
+        self.flow.configure_flow({"stages": {"design_approval": True}}, "Review exact proposal bytes")
+        self.intake()
+        self.cli("next")
+        self.artifact.write_text("Changed proposal after it was presented for approval.\n")
+        with self.assertRaises(HarnessError):
+            self.flow.approve("design_approval", "user", "Approve the previously presented proposal")
+        self.assertEqual(self.flow.load()["stages"]["design_approval"]["status"], "waiting_human")
+        self.assertNotIn("approval", self.flow.load()["stages"]["design_approval"])
+
     def test_missing_or_blocked_manual_case_blocks_review_and_counts_once(self):
         self.manual()
         self.implement()

@@ -15,6 +15,13 @@ Load shared contracts once per task and reuse unchanged instructions and input r
 Each stage reads only newly needed or changed context. Module checks and provider-result
 normalization do not require additional full semantic reviews.
 
+Read [design changes](../../references/design-changes.md) before planning or changing product code.
+New/changed interfaces, storage or consequential flow mechanisms require a concrete design and
+explicit user approval **before** affected implementation, including changes discovered mid-task.
+This applies even when the profile omits design approval. Development tasks select the existing
+gate; `start-review` uses the review-only procedure there. Reuse exact prior approval; ordinary
+internal refactors do not need repeated confirmation.
+
 ## Start or continue
 
 1. Read applicable project instructions. Establish the actual goal, acceptance scope, repository

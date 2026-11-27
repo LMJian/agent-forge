@@ -7,6 +7,11 @@ description: "Write module designs for the selected design stage of an active Ha
 
 Read [the runtime contract](../flow/references/runtime.md). Run `next` for the selected `design` stage when selected; reuse intake and its recon baseline. Read code only to resolve missing, changed or consequential assumptions. Optional local knowledge can supplement those facts.
 
+Apply [design changes](../../references/design-changes.md). Make interface/storage additions,
+modifications and removals explicit, with concrete contracts and affected flows. A material
+revision needs a new decision for its unapproved scope before implementation; updating a document
+to match code does not establish approval. Preserve approved choices and the user's document style.
+
 Read `professional_method` from `next`. For `builtin`, continue below directly without
 preparing or recording another capability invocation. For a professional provider, use
 [capability handoff](../../references/capabilities.md): `use-skill design --reason ...`,

@@ -32,6 +32,11 @@ available when the user requires separate design documents. Never silently weake
 When `design_approval` is enabled on Codex, `next` prepares the concrete intake packet for approval
 before creating modules. Record the actual applicable approval; no approval of routine steps.
 
+For material interface, storage or flow changes, [design changes](design-changes.md) requires that
+gate even on this compact route. Use server-tech-design to explain the concrete backend change in
+the same decision packet. If the design changes during implementation, stop affected work, revise
+the packet and obtain approval of the delta before continuing. Autonomy does not waive this rule.
+
 ## Decide and prove
 
 Use [the packet example](../docs/codex-packet.example.json). Keep artifacts short and reference

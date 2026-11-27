@@ -5,7 +5,12 @@ description: "Apply approved schemas and code generation at the selected interfa
 
 # Interface updates
 
-Read [the runtime contract](../flow/references/runtime.md) and [the adapter contract](../../references/adapters.md). Run `next` for the selected `interfaces` stage only when selected and prior selected stages are complete. A design approval gate applies only when selected.
+Read [the runtime contract](../flow/references/runtime.md) and [the adapter contract](../../references/adapters.md). Run `next` for the selected `interfaces` stage only when selected and prior selected stages are complete.
+
+Apply [design changes](../../references/design-changes.md) before editing schemas or running a
+generator/mutating adapter. Verify that the concrete API/storage contract is explicitly approved;
+otherwise prepare the design and select the approval route first. An omitted approval stage,
+generation request or successful job is not approval of an undisclosed contract change.
 
 Read the change inventory from design or intake. With no separate contract/generation work, record a specific skip reason; ordinary API implementation can remain in implement. For required separate changes, choose the project's existing generator/toolchain: OpenAPI, Protobuf, GraphQL, SQL migrations or another actual format. Configure an `interfaces` adapter that executes the update and reports evidence. No specific language or upstream repository is assumed.
 

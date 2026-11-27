@@ -11,6 +11,7 @@ chain cost and existing mechanisms before adding state, retries, dedup or shared
 | --- | --- |
 | Requirements | Does each acceptance criterion map to a design decision, implementation and observable test? |
 | Contracts | Do callers and implementations agree on types, nullability, errors, ordering and compatibility? |
+| Design approval | Does the actual interface/storage/flow diff match the explicitly accepted design? Are material deltas disclosed and approved under [design changes](design-changes.md)? |
 | State/data | Are transitions, ownership, consistency, idempotency, migration and recovery semantics closed? |
 | Concurrency | Can retries, cancellation, partial failures or concurrent updates lose or duplicate work? |
 | Security | Are changed trust boundaries, input validation, access checks and secret handling correct? |

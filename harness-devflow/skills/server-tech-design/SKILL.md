@@ -87,6 +87,22 @@ Resolve consequential gaps before treating the solution as settled. Ask only for
 that cannot reasonably be inferred; continue independent work. Explain real alternatives for significant
 trade-offs, without inventing options merely to populate a comparison table.
 
+When the design will guide implementation, make new, changed and removed interfaces and storage
+explicit before coding. Include affected callers/services, actual request/response behavior, stored
+fields/keys and their lifecycle; state when interfaces or storage are unchanged. Explain why existing
+mechanisms cannot meet the requirement before proposing more state, retries or recovery logic.
+Use concrete contracts and update affected flows/diagrams, not a vague progress notice.
+
+Obtain explicit user approval of material API, storage or core-flow changes before their implementation,
+including deviations discovered during coding or review fixes. Reuse prior approval for unchanged scope;
+a general implementation or push request does not approve an undisclosed expansion. Prepare a concise
+proposal naming the reason, scope, contracts, impact and verification, then wait for the actual decision.
+Preserve the user's chapter organization and update the owning sections together. An after-the-fact
+document update is not prior approval. Routine wording edits and internal refactors preserving accepted
+contracts do not need another decision. Standalone design/review still does not start Harness or authorize
+product edits. When invoked by Harness, return the proposal to the owning stage: development uses
+its existing design approval gate; a review-only task records the real decision in its review report.
+
 ### 2. Draft the overview and change scope first
 
 For a cross-component design where both dependencies and call order matter, draft the module dependency

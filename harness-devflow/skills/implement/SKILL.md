@@ -9,6 +9,13 @@ Read [the runtime contract](../flow/references/runtime.md). Run `next` and read 
 acceptance, check commands and upstream artifacts. Use the returned working directory; workflow
 commands always point to the owning repository and task ID.
 
+Compare the intended work with the accepted design **before editing**. Apply
+[design changes](../../references/design-changes.md) for new/changed interfaces, storage or
+consequential mechanisms: stop the affected work, revise the backend design using server-tech-design,
+select/reopen the existing approval route and obtain explicit user approval. Neither autonomous
+execution nor a bug-fix request authorizes undisclosed contract changes. Continue independent work
+while waiting. If a review fix introduces such a change, use the same process.
+
 ## Prepare and implement
 
 1. Run `prepare-module MODULE`. For builtin execution, edit the returned `worktree`. For an

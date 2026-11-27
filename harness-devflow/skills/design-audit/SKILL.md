@@ -7,6 +7,10 @@ description: "Audit acceptance coverage and module contracts at the selected des
 
 Read [the runtime contract](../flow/references/runtime.md) and [review criteria](../../references/review-criteria.md). Run `next` for the selected `design_audit` stage and read intake plus every design artifact.
 
+Check [design changes](../../references/design-changes.md): the proposal must expose actual
+interface/storage changes, their necessity and affected flows. Audit approval coverage separately
+from technical correctness; an agent's clean design audit is not the user's approval to implement.
+
 Read `professional_method` from `next`. For `builtin`, use the checks below directly; no
 extra capability preparation/result is needed. For a professional provider, follow
 [capability handoff](../../references/capabilities.md): `use-skill design_audit --reason ...`,

@@ -59,6 +59,31 @@ class ExistingChangesTests(RepoCase):
         self.assertFalse(state["modules"])
         self.assertNotIn("report", state["stages"]["implement"])
 
+    def test_review_only_design_decision_uses_blocker_and_artifact_not_development_gate(self):
+        self.start_review()
+        rejected = self.cli("configure-flow", "--enable", "design_approval", "--reason",
+                            "Exercise review-only scope", expected=2)
+        self.assertIn("cannot select development stages", str(rejected))
+        self.assertEqual(self.check()["status"], "passed")
+        proposal = self.write(".harness/runs/existing/artifacts/proposal.md",
+                              "Proposed optional limit:int, default 20, max 100; no storage change.\n"
+                              "Decision pending; no interface change has been implemented.\n")
+        finding = {"severity": "blocker", "message": "Material API proposal needs an actual user decision",
+                   "resolved": False}
+        body = self.body("review", artifacts=[str(proposal)], findings=[finding])
+        denied = self.cli("submit", "--result", str(body), expected=2)
+        self.assertIn("Unresolved blocker", str(denied))
+        self.assertEqual(self.flow.load()["stages"]["review"]["status"], "running")
+        proposal.write_text(proposal.read_text() +
+                            "Fixture user explicitly approves this proposal: optional limit, default 20, max 100.\n")
+        body = self.body("review", artifacts=[str(proposal)], findings=[{
+            **finding, "resolved": True, "resolution": "Fixture user's scoped decision is recorded in proposal.md"}])
+        self.assertEqual(self.cli("submit", "--result", str(body))["status"], "complete")
+        state = self.flow.load()
+        self.assertFalse(state["workflow"]["enabled"]["design_approval"])
+        self.assertNotIn("approval", state["stages"]["design_approval"])
+        self.assertFalse(state["modules"])
+
     def test_push_only_uses_real_bare_remote_and_verifies_exact_head(self):
         remote = self.root.parent / (self.root.name + "-remote.git")
         import shutil

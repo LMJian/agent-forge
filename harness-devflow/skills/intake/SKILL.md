@@ -7,6 +7,11 @@ description: "Define acceptance and implementation tasks for the intake stage of
 
 Read [the runtime contract](../flow/references/runtime.md). Run `next` for the selected `intake` stage.
 
+Apply [design changes](../../references/design-changes.md): identify interface/storage changes
+and reuse before coding. Use bundled server-tech-design for a reviewable backend proposal,
+including relevant contracts and diagrams. Select `design_approval` for material changes and
+obtain the user's decision before implementation; a short approach field alone is insufficient.
+
 Include `details.engineering` using [engineering budgets](../../references/engineering-budgets.md).
 Assess the six areas against the actual change; pin applicable workload/bounds and checks
 before coding. Small edits can explain inapplicability and retain one contract regression.

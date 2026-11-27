@@ -7,6 +7,12 @@ description: "Review changes for an active Harness task or an explicitly request
 
 Read [the runtime contract](../flow/references/runtime.md) and [review criteria](../../references/review-criteria.md). Run `next` for the selected `review` stage on the owning branch containing all module merges.
 
+Apply [design changes](../../references/design-changes.md): compare the actual diff with the
+accepted design, enumerate interface/storage deltas and verify approval for each material change.
+An unapproved delta blocks completion and delivery even if tests pass. Prepare a concrete proposal
+and obtain a decision; do not clear it by silently updating the design or adding the proposed fix.
+For `start-review`, preserve its review-only history and record the actual decision in the report.
+
 Reassess [engineering budgets](../../references/engineering-budgets.md) against the actual diff.
 Reuse intake's assessment when unchanged; supply `details.engineering` for corrections or
 `start-review` without intake. Do not drop accepted checks or treat functional success as cost evidence.
