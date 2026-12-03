@@ -29,6 +29,9 @@ Use recon findings or focused direct reads to map the change to existing compone
 
 Write requirements Markdown: observable behavior, scope, stable acceptance IDs, module boundaries and open decisions. Link the recon baseline instead of repeating its traces; reference its validation scenarios when defining acceptance. Supply `details.acceptance` and `details.modules`. Every criterion must be owned; unknown, duplicate and cyclic dependencies are rejected. Recon results supplement this report and never replace its acceptance/module contract.
 
+For UI changes, use [UI acceptance](../../references/ui-review.md) to capture applicable platforms,
+interaction states, and observable outcomes in the same acceptance criteria and scenarios.
+
 When design is not selected, include a concrete short `details.approach`. When test design is not selected, include `details.verification` explaining how observable acceptance will be checked. The light profile carries these decisions here, without separate design documents. Default to one module in the current checkout. Multiple isolated modules require explicit branch/worktree consent; never choose isolation to bypass that boundary.
 
 Validate the split against real contracts and implementation boundaries. Complete `intake` and follow the next selected stage from status.

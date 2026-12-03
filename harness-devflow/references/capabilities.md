@@ -52,6 +52,9 @@ missing or incompatible providers fail clearly; do not silently substitute anoth
 Stage-disabled capabilities do not add stages. Mixed tasks retain generic design by default;
 apply backend guidance only to the relevant modules when explicitly selected.
 
+For UI work, the [project-level UI review example](ui-review.md#按任务启用-ui-审查) uses the existing
+`review` slot. It can be selected for a task without changing automatic provider selection.
+
 ## Prepare, perform, normalize
 
 After `next` starts the relevant stage:
