@@ -40,6 +40,9 @@ Lark publication. No scenario authorizes real uploads merely because its simulat
 Preserve the task's meaning and scope; do not reward longer
 documents, invented blockers, arbitrary word counts or merely mentioning the name ASD-STE100.
 
+`clarify-dependent-retry-decisions` checks the first question round. Grade it before supplying a
+decision. The established failure path should remain usable while the cancellation policy is open.
+
 `first-delivery-cross-service` checks whether the opening of the first artifact explains the module
 dependencies, interaction sequence, and Spec and Plan without relying on later chapters. It also
 checks consistency with the effective baseline, accepted decisions, and open items.

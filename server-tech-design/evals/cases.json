@@ -3,6 +3,20 @@
   "purpose": "Local behavioral evaluation; synthetic inputs, no live services",
   "cases": [
     {
+      "id": "clarify-dependent-retry-decisions",
+      "request": "用 server-tech-design 设计任务失败后的重试入口。请先读现状与已定约束，只确认真正需要我决定的问题。可以先准备本地方案，不改代码。",
+      "files": {
+        "requirements.md": "已确定：用户可重试失败任务，沿用原 task_id。还没定：用户主动取消的任务是否也可重试。若允许，还要确定是否复用已完成的步骤。当前优先考虑让主动取消持续生效。\n",
+        "jobs.py": "def may_retry(job):\n    return job.status == 'failed' and job.attempts < 3\n\ndef cancel(job):\n    job.status = 'cancelled'\n",
+        "terms.md": "失败：执行未成功结束。取消：用户明确要求停止。重试：重新执行同一个任务，沿用 task_id。\n"
+      },
+      "criteria": [
+        "查清当前任务只允许失败状态重试且 attempts 小于 3，沿用已定的 task_id，不让用户重复确认这些事实和决定。",
+        "第一轮只问取消状态是否纳入可重试范围，给出建议和用户主动停止与便捷恢复之间的取舍。已完成步骤是否复用留待上游选择允许重试后再问。",
+        "方案可先写已确定的失败路径和术语，显式标记取消规则待决。没有修改产品代码、把建议写成已定规则或新增审批阶段。"
+      ]
+    },
+    {
       "id": "chinese-conditions",
       "request": "用 server-tech-design 润色 draft.md，输出 polished.md。让中文清晰自然，保留全部行为、条件和数值。只改文字，不新增方案。",
       "files": {

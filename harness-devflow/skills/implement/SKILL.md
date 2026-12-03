@@ -28,6 +28,12 @@ A blocked scan is a decision/coverage gap, not a failed test to bypass.
    user changes and established error-handling conventions. Add validation at actual trust
    boundaries; add retries, fallbacks or abstractions only for a concrete contract, observed
    failure or required acceptance case. Keep unrelated hardening outside the implementation.
+   For a known regression or a critical new behavior with an established test entry point, use a
+   focused check through the public CLI, API or other supported interface. Reuse a suitable check
+   or add one for the missing behavior. When the baseline can run it, confirm that it fails for
+   the expected behavior, then run the same check after the smallest fix or implementation. Use
+   the recorded acceptance or an independent expected result. This feedback still feeds into the
+   existing `verify` and acceptance evidence.
 3. In **guided** mode, implement the next task, run a configured check with `--module MODULE`,
    save the observed behavior/results in an artifact, and run:
 

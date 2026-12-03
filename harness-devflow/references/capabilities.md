@@ -22,8 +22,9 @@ supplied in the capability request. The bundled copies are byte-identical to the
 distributed beside this plugin and follow the same report contract, so a standalone recon report
 under `.artifacts/` can be supplied as a Harness input report, and a Harness recon report under
 `.harness/runs/<task>/artifacts/` can be reused by a later standalone design session. Resource
-provenance and the drift check are recorded in [bundled-skill-origins.json](bundled-skill-origins.json). The collector excludes Harness-generated
-runtime data from its evidence inventory.
+provenance is recorded in [bundled-skill-origins.json](bundled-skill-origins.json). Distribution
+validation checks the bundled files against those hashes and compares them with the standalone
+copies when available. The collector excludes Harness-generated runtime data from its evidence inventory.
 
 | Slot | Harness stage | Auto choice |
 | --- | --- | --- |

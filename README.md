@@ -149,6 +149,13 @@ $travel-english-coach 开始今天的练习，先读取我的学习进度。
 
 Harness 已在 `harness-devflow/skills/` 内包含两个专业 Skill 及全部资源，无需再安装根目录的独立版本。包内副本和根目录独立版本保持逐文件一致，维护时同步更新，并运行发行校验检查差异。两种入口均支持通过报告交接：独立调研写入 `.artifacts/` 的报告可以作为 Harness 任务的输入，Harness 任务写入 `.harness/runs/<task>/artifacts/` 的报告也可以被后续独立设计会话读取，并按任务范围重新核验。存量调研在 intake 内按需调用；服务端设计与设计审查使用包内 `server-tech-design`，其他领域保留通用设计路径。
 
+### 按需搭配外部 Skills
+
+- `server-tech-design` 借鉴 [grill-me](https://github.com/mattpocock/skills/tree/main/skills/productivity/grill-me) 和 [grill-with-docs](https://github.com/mattpocock/skills/tree/main/skills/engineering/grill-with-docs) 的分轮澄清和术语核对。Harness `implement` 采用 [tdd](https://github.com/mattpocock/skills/tree/main/skills/engineering/tdd) 的测试先行方法验证关键行为。
+- 换会话时，可用 `handoff` 导出 Harness 任务上下文，在原项目工作目录调用 `next` 恢复。独立任务也可按需使用 Matt Pocock 的 [handoff](https://github.com/mattpocock/skills/tree/main/skills/productivity/handoff)。
+- 需要筛查重构机会时，可以单独运行 [improve-codebase-architecture](https://github.com/mattpocock/skills/tree/main/skills/engineering/improve-codebase-architecture)，复用 `brownfield-recon` 已核验的基线。有持续的 Issue 分诊需求时，可单独使用 [triage](https://github.com/mattpocock/skills/tree/main/skills/engineering/triage)。[setup-matt-pocock-skills](https://github.com/mattpocock/skills/tree/main/skills/engineering/setup-matt-pocock-skills) 用于选择 Matt 工程流程的仓库。
+- 用户要求网页交付时，飞书背景页可参考 [frontend-design](https://github.com/anthropics/skills/tree/main/skills/frontend-design)。需要实际操作网页时，可在授权后使用 [agent-browser](https://github.com/vercel-labs/agent-browser)，并按目标项目的验收方式记录结果。发现其他扩展可用 [find-skills](https://github.com/vercel-labs/skills/tree/main/skills/find-skills)。按任务选用这些工具，遵循仓库和会话的授权规则。
+
 ## 维护与验证
 
 在仓库根目录运行：
@@ -159,9 +166,10 @@ python3 harness-devflow/scripts/validate_distribution.py
 (cd harness-devflow && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v)
 (cd lark-context-explore && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v)
 (cd travel-english-coach && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v)
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s codex-agent-rules/tests -v
 ```
 
-发行校验检查插件清单、Skill 路由、资源、文档链接、配置示例，以及内置专业 Skills 与根目录副本的一致性。更新这两个专业 Skills 时，同步其内置副本与 `harness-devflow/references/bundled-skill-origins.json` 中的文件哈希。
+发行校验检查插件清单、Skill 路由、资源、文档链接、配置示例和内置专业 Skills 的文件哈希。源码目录可用时，也会比对内置与根目录副本。更新这两个专业 Skills 时，同步其内置副本与 `harness-devflow/references/bundled-skill-origins.json` 中的文件哈希。
 
 测试使用临时仓库和合成数据。真实服务访问、发布和教学效果需在对应使用环境中另行验证，具体范围见各组件的验证说明。
 

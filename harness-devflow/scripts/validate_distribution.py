@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Validate the distributable without relying on an installed host or third-party libs."""
+from hashlib import sha256
 from pathlib import Path
 import json
 import re
@@ -64,13 +65,32 @@ def skill_files(directory):
 
 
 def bundled_drift(root):
-    """Bundled capabilities must stay byte-identical to the standalone copies beside the plugin, when present."""
+    """Check packaged bytes against provenance and available standalone sources."""
+    manifest = root / "references/bundled-skill-origins.json"
+    try:
+        provenance = json.loads(manifest.read_bytes())
+    except (OSError, ValueError):
+        return ["Cannot read bundled-skill-origins.json"]
+    recorded = provenance.get("original_files") if isinstance(provenance, dict) else None
+    if not isinstance(recorded, dict) or set(recorded) != BUNDLED_CAPABILITIES:
+        return ["Bundled skill provenance does not list the expected capabilities"]
+
     errors = []
     for name in sorted(BUNDLED_CAPABILITIES):
+        bundled = skill_files(root / "skills" / name)
+        expected = recorded[name]
+        if not isinstance(expected, dict):
+            errors.append(f"Invalid bundled {name} hash entries")
+        else:
+            for path in sorted(bundled.keys() ^ expected.keys()):
+                errors.append(f"Bundled {name} hash entries differ from packaged files: {path}")
+            for path in sorted(bundled.keys() & expected.keys()):
+                if sha256(bundled[path]).hexdigest() != expected[path]:
+                    errors.append(f"Bundled {name} hash mismatch: {path}")
         standalone = root.parent / name
         if not standalone.is_dir():
             continue
-        bundled, source = skill_files(root / "skills" / name), skill_files(standalone)
+        source = skill_files(standalone)
         for path in sorted(set(bundled) ^ set(source)):
             errors.append(f"Bundled {name} differs from standalone copy: {path} exists on one side only")
         for path in sorted(set(bundled) & set(source)):

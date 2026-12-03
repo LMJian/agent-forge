@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -84,6 +85,58 @@ class DesignGuardTests(unittest.TestCase):
         self.assertEqual(scan["review_requirements"]["partial_failure"], [{"path": "service.go", "symbol": "init#2"}])
         self.assertTrue(all(c["symbol"].startswith("init#2/") for c in scan["changes"]))
 
+    def test_same_method_names_get_distinct_receiver_contracts_and_review_hints(self):
+        self.write("service.go", GO + '''
+type CalendarTool struct{}
+type ReminderTool[T, U any] struct{}
+
+func (*CalendarTool) Invoke(ctx context.Context, req *Request) (*Response, error) {
+    if !auth.Allowed() { return nil, err }
+    return db.Query("calendar")
+}
+
+func (t ReminderTool[A, B]) Invoke(ctx context.Context, req *Request) (*Response, error) {
+    for _, item := range items { db.Set("reminder", item) }
+    return nil, nil
+}
+''')
+        scan = self.scan()
+        self.assertFalse(scan["errors"])
+        self.assertEqual({c["symbol"] for c in scan["changes"] if c["kind"] == "interface"},
+                         {"CalendarTool.Invoke", "ReminderTool.Invoke"})
+        self.assertIn("CalendarTool.Invoke/behavior", {c["symbol"] for c in scan["changes"]})
+        self.assertEqual(scan["review_requirements"], {
+            "dependency_outcomes": [{"path": "service.go", "symbol": "CalendarTool.Invoke"}],
+            "partial_failure": [{"path": "service.go", "symbol": "ReminderTool.Invoke"}],
+        })
+
+    def test_receiver_indirection_changes_the_interface_contract(self):
+        source = GO + "\ntype ReportHandler struct{}\nfunc (h ReportHandler) Read() {}\n"
+        self.write("service.go", source)
+        self.commit()
+        self.flow.abort("Pin the value receiver fixture baseline")
+        self.flow = Workflow(self.root, "receiver-indirection")
+        self.flow.start("Review a Go method set change", "HEAD", options={"entry": "review", "profile": "light"},
+                        acceptance=["ReportHandler retains its method set"])
+        self.write("service.go", source.replace("h ReportHandler", "handler ReportHandler"))
+        self.assertEqual(self.scan()["changes"], [])
+        self.write("service.go", source.replace("h ReportHandler", "h *ReportHandler"))
+        scan = self.scan()
+        self.assertEqual(scan["errors"], [])
+        self.assertEqual([(change["kind"], change["symbol"]) for change in scan["changes"]],
+                         [("interface", "ReportHandler.Read")])
+        self.assertIsNotNone(scan["changes"][0]["before"])
+        self.assertIsNotNone(scan["changes"][0]["after"])
+
+    def test_duplicate_method_on_one_receiver_type_still_blocks(self):
+        self.write("service.go", GO + '''
+type Tool[T any] struct{}
+func (first *Tool[A]) Invoke() bool { return auth.Allowed() }
+func (second Tool[B]) Invoke() bool { return auth.Allowed() }
+''')
+        with self.assertRaisesRegex(HarnessError, r"Duplicate contract symbol.*Tool\.Invoke"):
+            self.scan()
+
     def test_fields_routes_keys_ttl_and_generated_files_detected_without_self_report(self):
         variants = [GO.replace('ID string', 'Name string `json:"name"`; ID string'),
                     GO.replace('"/items"', '"/new-items"'), GO.replace('"v1:"', '"v2:"'),
@@ -122,6 +175,64 @@ class DesignGuardTests(unittest.TestCase):
         self.assertEqual(design_guard._tokens(original), design_guard._tokens("-- comment\n" + original + " /* extra */"))
         self.write("broken.sql", "ALTER TABLE items /* unfinished")
         self.assertTrue(self.scan()["errors"])
+
+    def test_mysql_and_mariadb_executable_comments_are_part_of_the_sql_contract(self):
+        source = ("/*!50100 ALTER TABLE jobs ADD COLUMN mysql_limit INT */;\n"
+                  "/*M!100100 ALTER TABLE jobs ADD COLUMN mariadb_limit INT */;\n"
+                  "/* ordinary migration note */\n")
+        self.write("settings.sql", source)
+        self.commit()
+        self.flow.abort("Pin the executable comment fixture baseline")
+        self.flow = Workflow(self.root, "migration-comments")
+        self.flow.start("Review conditional migrations", "HEAD", options={"entry": "review", "profile": "light"},
+                        acceptance=["Preserve version-gated column definitions"])
+        self.write("settings.sql", source.replace("ordinary migration note", "updated migration note"))
+        self.assertEqual(self.scan()["changes"], [])
+        for column in ("mysql_limit", "mariadb_limit"):
+            with self.subTest(column=column):
+                self.write("settings.sql", source.replace(f"{column} INT", f"{column} BIGINT"))
+                scan = self.scan()
+                self.assertEqual(scan["errors"], [])
+                self.assertEqual([(change["kind"], change["path"]) for change in scan["changes"]],
+                                 [("storage", "settings.sql")])
+
+    def test_public_review_detects_changes_inside_sql_dollar_quoted_values(self):
+        script = Path(__file__).resolve().parents[1] / "scripts/harness.py"
+        command = [sys.executable, str(script), "--repo", str(self.root), "--task", "sql-review"]
+
+        def cli(*args, status=0):
+            result = subprocess.run([*command, *args], capture_output=True, text=True, timeout=120)
+            self.assertEqual(result.returncode, status, result.stderr or result.stdout)
+            return json.loads(result.stdout or result.stderr)
+
+        sql = "INSERT INTO event_labels (label) VALUES ($label$state--old$label$);\n"
+        self.write("labels.sql", sql)
+        self.commit()
+        self.flow.abort("Pin the SQL fixture baseline through the public review command")
+        cli("start-review", "--base", "HEAD", "--target", "local",
+            "--goal", "Review label text", "--acceptance", "Detect a changed stored label")
+        self.assertEqual(cli("next")["stage"], "review")
+        self.write("labels.sql", sql.replace("state--old", "state--new"))
+        scan = cli("design-check", status=2)
+        self.assertEqual(scan["errors"], [])
+        self.assertEqual([(change["path"], change["kind"]) for change in scan["changes"]],
+                         [("labels.sql", "storage")])
+        self.assertEqual(cli("verify")["status"], "passed")
+        artifact = self.write(".harness/runs/sql-review/artifacts/review.md", "The stored label changes from state--old to state--new.")
+        result_path = artifact.with_name("result.json")
+        body = {"status": "pass", "summary": "Review stored label", "artifacts": [str(artifact), scan["report"]],
+                "findings": [], "details": {"engineering": engineering_assessment()}}
+        atomic_json(result_path, body)
+        self.assertIn("Unapproved design drift", cli("submit", "--result", str(result_path), status=2)["error"])
+        body["details"]["design_changes"] = {
+            "scan": scan["report"], "reason": "Update the fixture label", "interfaces": "No API changes",
+            "storage": "Change the inserted label value", "impact": "Only the new label changes",
+            "verification": "Scan the full SQL value and preserve its delimiter and text",
+            "approval": {"actor": "user", "note": "Approve the fixture change to state--new"},
+        }
+        atomic_json(result_path, body)
+        self.assertEqual(cli("submit", "--result", str(result_path))["status"], "complete")
+        self.assertEqual(cli("next")["action"]["kind"], "finished")
 
     def test_rpc_signature_authorization_and_storage_loop_changes_are_detected(self):
         source = GO + '''

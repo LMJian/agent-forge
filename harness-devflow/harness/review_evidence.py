@@ -11,6 +11,7 @@ from .storage import inside
 
 AREAS = {"partial_failure": {"mixed_success"},
          "dependency_outcomes": {"ready", "confirmed_unavailable", "empty_success", "dependency_error"}}
+MAX_SUPPLEMENTAL_SOURCES = 64
 
 
 def anchor(workflow, value, label, *, production=False, files=None):
@@ -51,8 +52,13 @@ def validate(workflow, state, report, scan):
         require(item["status"] != "unverified", f"Unverified {area} blocks review; tests alone cannot clear this gap")
         for field in ("reason", "oracle"):
             nonempty(item.get(field), f"behavior_review.{area}.{field}")
+        flagged = {(r["path"], r["symbol"]) for r in required.get(area, [])}
         sources = item.get("sources")
-        require(isinstance(sources, list) and 0 < len(sources) <= 64, f"{area}.sources needs bounded concrete code anchors")
+        # The scanner already bounds its inputs. Reserve space for every
+        # required function as well as a bounded set of supporting anchors.
+        limit = len(flagged) + MAX_SUPPLEMENTAL_SOURCES
+        require(isinstance(sources, list) and 0 < len(sources) <= limit,
+                f"{area}.sources needs bounded concrete code anchors")
         covered, roles = set(), set()
         for source in sources:
             name = anchor(workflow, source, f"{area}.sources", production=True, files=files)
@@ -66,7 +72,7 @@ def validate(workflow, state, report, scan):
                 # a nonexistent current file. External producer paths cannot
                 # satisfy this repository's changed-function coverage.
                 covered.add((origin["path"], source["symbol"]))
-        require(all((r["path"], r["symbol"]) in covered for r in required.get(area, [])),
+        require(flagged <= covered,
                 f"{area}: explain every changed function flagged by the scan")
         require(item.get("coverage_gaps", []) == [], f"{area}: unresolved critical-path coverage gaps block review")
         if item["status"] == "not_applicable":

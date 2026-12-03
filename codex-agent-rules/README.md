@@ -42,6 +42,8 @@ cp AGENTS.md "$HOME/.agents/AGENTS.md"
 
 项目目录中的 `AGENTS.md` 可能增加更具体的约定。发布或采用项目级规则时，应保留用户对 GUI 和开发分支的授权边界。
 
+浏览器自动化和 Issue 分诊等工具按项目或任务使用。发现或加载 Skill 只提供操作方法，执行前仍依据本次任务核对 GUI、远端写入等操作的授权。
+
 ## 维护验证
 
 在仓库根目录运行 `python3 -m unittest discover -s codex-agent-rules/tests -v`，检查两个授权章节的原文保护及反例案例完整性。

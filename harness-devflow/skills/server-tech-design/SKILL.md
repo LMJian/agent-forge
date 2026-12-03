@@ -83,9 +83,16 @@ Trace where the inputs come from, who owns the state, how the target or version 
 happens when a step fails. For a configuration-driven service, discovery, loading, use, updates, and
 withdrawal may be useful checkpoints; use only those relevant to the change.
 
-Resolve consequential gaps before treating the solution as settled. Ask only for missing information
-that cannot reasonably be inferred; continue independent work. Explain real alternatives for significant
-trade-offs, without inventing options merely to populate a comparison table.
+Resolve consequential gaps before treating the solution as settled. Check the code and available
+evidence for facts, and reuse decisions the user already made. If a design decision needs the user,
+ask only the questions that can be answered now. For each, give a recommendation and the trade-off
+that affects the design. Wait for that decision before asking questions that depend on it. Continue
+independent work, and skip the interview when scope and contracts are already clear.
+
+Check ambiguous business terms against the code and project vocabulary. Record confirmed meanings
+and choices where they apply in the current design or in an applicable existing decision record.
+Mark unanswered questions and the behavior they affect as open. In a review-only task, report those
+gaps as findings when relevant and follow the requested review scope.
 
 When the design will guide implementation, make new, changed and removed interfaces and storage
 explicit before coding. Include affected callers/services, actual request/response behavior, stored

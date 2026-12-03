@@ -154,6 +154,26 @@ class ReviewEvidenceTests(RepoCase):
         del item["reason"]
         with self.assertRaises(HarnessError): review_evidence.validate(self.flow, self.flow.load(), report, scan)
 
+    def test_scan_can_require_more_anchors_than_the_supplemental_limit(self):
+        symbols = [f"transform_{i}" for i in range(93)]
+        self.write("transforms.py", "\n".join(f"def {name}(): return {i}" for i, name in enumerate(symbols)))
+        sources = [{"path": "transforms.py", "symbol": name, "role": "consumer", "line": i + 1}
+                   for i, name in enumerate(symbols)]
+        scan = {"review_requirements": {"partial_failure": [
+            {"path": source["path"], "symbol": source["symbol"]} for source in sources
+        ]}}
+        item = {"status": "not_applicable", "reason": "Each transform formats one value",
+                "oracle": "There is no independent batch item", "sources": sources}
+        report = {"details": {"behavior_review": {"partial_failure": item}}}
+        state = self.flow.load()
+        self.assertEqual(review_evidence.validate(self.flow, state, report, scan), ["transforms.py"])
+        item["sources"] = sources[:-1]
+        with self.assertRaisesRegex(HarnessError, "explain every changed function"):
+            review_evidence.validate(self.flow, state, report, scan)
+        item["sources"] = sources + [self.source()] * (review_evidence.MAX_SUPPLEMENTAL_SOURCES + 1)
+        with self.assertRaisesRegex(HarnessError, "bounded concrete code anchors"):
+            review_evidence.validate(self.flow, state, report, scan)
+
     def test_empty_findings_do_not_clear_automatically_flagged_missing_evidence(self):
         self.execute_checks(); report = self.body(); del report["details"]["behavior_review"]
         scan = {"review_requirements": {"partial_failure": [{"path": "service.py", "symbol": "listeners"}]}}

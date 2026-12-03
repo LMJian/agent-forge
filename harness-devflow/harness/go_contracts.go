@@ -37,6 +37,26 @@ type reviewFunction struct {
 var important = regexp.MustCompile(`(?i)(auth|permission|access|retry|dedup|idempoten|restore|resume|revoke|withdraw|encrypt|decrypt|ttl|receipt)`)
 var persistent = regexp.MustCompile(`(?i)(store|cache|redis|abase|database|repository|\bdb\b|\bkv\b)`)
 var model = regexp.MustCompile(`(?i)(request|response|record|state|entity|model)$`)
+var rpcReceiver = regexp.MustCompile(`(?i)(serviceimpl|handler|server)`)
+
+// Receiver form affects the method set, but not the method's identity.
+func receiverType(expr ast.Expr) (name string, pointer bool) {
+	switch t := expr.(type) {
+	case *ast.Ident:
+		return t.Name, false
+	case *ast.ParenExpr:
+		return receiverType(t.X)
+	case *ast.StarExpr:
+		name, _ := receiverType(t.X)
+		return name, true
+	case *ast.IndexExpr:
+		return receiverType(t.X)
+	case *ast.IndexListExpr:
+		return receiverType(t.X)
+	default:
+		return "", false
+	}
+}
 
 func main() {
 	var in input
@@ -53,6 +73,7 @@ func main() {
 		}
 		var entries []entry
 		var functions []reviewFunction
+		var extractionError string
 		initCount := 0
 		printNode := func(n ast.Node) string { var b bytes.Buffer; _ = printer.Fprint(&b, set, n); return b.String() }
 		add := func(kind, symbol, value string) { entries = append(entries, entry{kind, symbol, value}) }
@@ -91,19 +112,31 @@ func main() {
 				}
 			case *ast.FuncDecl:
 				name := d.Name.Name
+				receiver := ""
+				pointerReceiver := false
 				if name == "init" && d.Recv == nil {
 					// Go permits multiple package initializers in a single file.
 					initCount++
 					name = fmt.Sprintf("init#%d", initCount)
 				}
 				if d.Recv != nil {
-					name = printNode(d.Recv) + "." + name
+					if len(d.Recv.List) == 1 {
+						receiver, pointerReceiver = receiverType(d.Recv.List[0].Type)
+					}
+					if receiver == "" {
+						extractionError = "Go method receiver could not be identified"
+						continue
+					}
+					name = receiver + "." + name
 				}
 				signature := printNode(d.Type)
-				if ast.IsExported(d.Name.Name) && ((d.Recv != nil && regexp.MustCompile(`(?i)(serviceimpl|handler|server)`).MatchString(printNode(d.Recv))) ||
+				if ast.IsExported(d.Name.Name) && (rpcReceiver.MatchString(receiver) ||
 					(strings.Contains(signature, "context.Context") && (strings.Contains(signature, "Request") || strings.Contains(signature, "Response"))) ||
 					strings.Contains(signature, "http.ResponseWriter") || strings.Contains(signature, "RequestContext")) {
-					add("interface", name, printNode(d.Type))
+					if pointerReceiver {
+						signature = "pointer receiver " + signature
+					}
+					add("interface", name, signature)
 				}
 				if important.MatchString(name) || strings.HasSuffix(strings.ToLower(d.Name.Name), "key") {
 					add("storage_or_flow", name, printNode(d))
@@ -179,7 +212,7 @@ func main() {
 				}
 			}
 		}
-		out[path] = result{Entries: entries, Review: functions}
+		out[path] = result{Entries: entries, Review: functions, Error: extractionError}
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
 		panic(err)

@@ -103,6 +103,8 @@ Make that report usable in a new session: include repository identity, task and 
 
 Keep pre-change facts separate from target decisions and implementation results. During development, append new discoveries with their evidence; record final tests separately. Do not rewrite the original baseline into a description of the completed change.
 
+If the next task is an architecture review, link the affected contracts, coupled call paths and tests already checked. Reuse this evidence while it applies so the review can focus its investigation on candidate changes and remaining gaps.
+
 When maintaining this Skill, use [behavioral evaluation](references/evaluation.md) to check investigation decisions as well as collector/runtime regressions. Ordinary recon does not require running the maintainer evaluation suite.
 
 Lead the user-facing answer with the conclusion and decisive evidence, followed by consequential uncertainty. Link an existing report for the detailed history instead of repeating it. For a development handoff, also provide the report entry path relative to the consumer repository (or explicit external location), baseline revision, phase-specific readiness, disposition and relevant validation cases. A downstream design Skill can discover the report under the artifact root (`.artifacts/` or `.harness/runs/<task>/artifacts/`) without conversation memory; under Harness, list it in the capability result's `artifacts`. Do not require another Skill installation just to produce the report. If implementation was requested, this is a progress update and input to the work, not a reason to stop the task. An applicable external workflow retains its own gates; recon neither approves nor advances them.

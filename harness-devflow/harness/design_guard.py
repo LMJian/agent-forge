@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -28,6 +29,7 @@ MAX_TOTAL = 16 * MAX_FILE
 MAX_FILES = 500
 KINDS = ("interface", "storage", "flow")
 HELPER = Path(__file__).with_name("go_contracts.go")
+SQL_DOLLAR_QUOTE = re.compile(r"\$(?:[^\W\d]\w*)?\$")
 
 
 def validate_paths(value):
@@ -105,7 +107,7 @@ def _parse_go(files):
     return json.loads(run.stdout)
 
 
-def _tokens(text):
+def _tokens(text, *, sql=False):
     tokens, index = [], 0
     while index < len(text):
         char = text[index]
@@ -119,9 +121,21 @@ def _tokens(text):
         if text.startswith("/*", index):
             end = text.find("*/", index + 2)
             require(end >= 0, "Unterminated contract comment; coverage is unknown")
+            if sql and text.startswith(("/*!", "/*M!"), index):
+                # MySQL and MariaDB can execute the SQL inside these blocks.
+                tokens.append(text[index:end + 2])
             index = end + 2
             continue
         start = index
+        if sql and char == "$":
+            delimiter = SQL_DOLLAR_QUOTE.match(text, index)
+            if delimiter:
+                marker = delimiter.group()
+                end = text.find(marker, delimiter.end())
+                require(end >= 0, "Unterminated SQL dollar-quoted string; coverage is unknown")
+                index = end + len(marker)
+                tokens.append(text[start:index])
+                continue
         if char in (chr(34), chr(39), chr(96)):
             index += 1
             while index < len(text):
@@ -139,7 +153,7 @@ def _tokens(text):
                 raise HarnessError("Unterminated contract string; coverage is unknown")
         elif char.isalnum() or char == "_":
             index += 1
-            while index < len(text) and (text[index].isalnum() or text[index] == "_"):
+            while index < len(text) and (text[index].isalnum() or text[index] == "_" or sql and text[index] == "$"):
                 index += 1
         else:
             index += 1
@@ -233,8 +247,11 @@ def scan(workflow, state, proposal_path=None):
                 review_requirements.setdefault(risk, []).append({"path": name, "symbol": symbol})
     for name, (kinds, old, new) in opaque.items():
         try:
-            compare(name, {(kind, "file_contract"): _tokens(old) for kind in kinds} if old is not None else {},
-                          {(kind, "file_contract"): _tokens(new) for kind in kinds} if new is not None else {})
+            sql = name.endswith(".sql")
+            before = _tokens(old, sql=sql) if old is not None else None
+            after = _tokens(new, sql=sql) if new is not None else None
+            compare(name, {(kind, "file_contract"): before for kind in kinds} if before is not None else {},
+                          {(kind, "file_contract"): after for kind in kinds} if after is not None else {})
         except HarnessError as error:
             errors.append({"path": name, "reason": str(error)[:240]})
     require(vcs.fingerprint(root) == fingerprint, "Code changed during design scan; rerun against stable inputs")

@@ -1,29 +1,29 @@
 {
   "source": "Byte-identical copies of the standalone skills at the repository root (../brownfield-recon, ../server-tech-design); scripts/validate_distribution.py fails on drift",
-  "synced_at": "2026-11-27",
+  "synced_at": "2026-12-03",
   "original_files": {
     "brownfield-recon": {
-      "SKILL.md": "95674e7b4f8773368d6155e984f3e1025744ddc27bf559635760b37afdb13e41",
+      "SKILL.md": "40601fadc9e6b34052db937d55005be3e75cb0ff40c4f3d6bff6e504289cbb9a",
       "agents/openai.yaml": "a838f069705573ef064d3df83811b785d005e950a904272c80d1f011e626fecb",
-      "evals/cases.json": "fde385cf5d5ac81c4e15c03eea10c42901af76e638c2702a17e92d70ef95aa3a",
-      "references/evaluation.md": "67e2da4b6d56e4ab34a05066302fe32b08f1292eedebf9c686d95cafff543f87",
-      "references/report-contract.md": "8979b99879584ca02bcfd0c9fa6c4be6b329ef8e7b5d44b28836ccfc2cb2d16f",
-      "references/search-playbook.md": "3cdd2de9ad056c70d9804d9aa92573615968cbb742d65eb502599f072ce5e220",
+      "evals/cases.json": "6acb93f26c3f0a7230d0353d0f644705e83c477fa5bc7804dfb7c87018a0ec01",
+      "references/evaluation.md": "75752fdf5460516a9078c72b3006b4c6c05dfc53ffa3eaf8b87dc553a0f92cd4",
+      "references/report-contract.md": "be5a0b6dc2183fc0fe2019bc69b749fa3d301dcd3f4c0a13b7717eb2c67b6ab2",
+      "references/search-playbook.md": "58fd2e6cc86e50011624ec834a9d16d927e88884026f5960a29197ab1b0e5974",
       "scripts/collect_evidence.py": "a6366f0b4b90d570f03dedafd7f7df47713fb84b2ed93fa45097b30978ff03e6"
     },
     "server-tech-design": {
-      "SKILL.md": "897e9cf7fe5dff83ba5d4c9693d6050c91ec38d4e957c1ebf6656b9c134c65e2",
-      "evals/cases.json": "f5823896e460abab482a64d98bd63a8923a8190bc2cc1e7ccd895a24225c406e",
+      "SKILL.md": "075240f2d994b12fd372bbc18718cbabf507badfbe074c2531af389d30651651",
+      "evals/cases.json": "068cba7a0af5bf1df7e8fdbebe5d34e6bac02cdcd3576dc5a904cdf83bfda58d",
       "references/delivery.md": "d3566c7a4ff3f604d71a689d84d9c5b83bbf4a682449f6b726b87c5ef0252571",
-      "references/diagram-checks.md": "a929c9070d9ef46934b9981cd001367af79669c5643990375df4d4aab8286bf3",
-      "references/evaluation.md": "f03a60d98d1191751e4887b2bd69b59a2aaada840668498529ef19006036aba2",
-      "references/first-delivery-review.md": "b214d82d282b4f69e542aa20652ad72f60b547a6612db09a446e96efb54524bf",
+      "references/diagram-checks.md": "19276ed04d9abbe6996471ff306fe416205dc1bec34785218e00c0ecfaf7ae1c",
+      "references/evaluation.md": "5ad0613de67f2a435e007a52fcca47d109b973c3041af727e0492df4bebe07ea",
+      "references/first-delivery-review.md": "31d87077e282f2beaaec2668287ca4d1c2e8761939dfb4713b9712d38ea32e21",
       "references/recon-inputs.md": "7f299e0de64d4dcd91146619f4994ceeebb23d31cda79e3da55257145d73bfc3",
-      "references/review-checklist.md": "864a79db4af764bfedfb7f304f5efc917c16df8374531f75b6d9c9853647315a",
+      "references/review-checklist.md": "384e25a268ba03e73143aefd6ad1395bfbf6d3e79ee5a6b44347f47796db947c",
       "references/review-output.md": "4e78c0e53c793af8b564fe18126b5d4e91e7c1e5c1ca88a27169c1d9146e350a",
-      "references/section-guide.md": "83db84d0f784e522d7dc1aa6cafe16d42a2f2c65a6edff6f55308ffb0bedaabf",
-      "references/template.md": "e4a9e161184fb42a0e16faa21d617e49e69a3b4081bd7689e824d7de1acc215b",
-      "references/writing-style.md": "5deb2e31b13d10303ae4f1fe543641cb90d42736aa0f67edcf9c008448814c19"
+      "references/section-guide.md": "9fabc6e4177aa86f14addec868ef4fa35f92c6766c6a97bcfbccfec8feb27c7f",
+      "references/template.md": "0d1f7cb4cf479771abbe4aa59ecf433a66279b8e9a7645bd91e27a155ae5a27c",
+      "references/writing-style.md": "d1798ed5514c63e6ea370ce2b556f84d614994a44b8e09f946dab448f253c7ac"
     }
   }
 }

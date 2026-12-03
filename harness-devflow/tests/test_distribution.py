@@ -35,3 +35,8 @@ class DistributionTests(unittest.TestCase):
     def test_codex_package_needs_no_other_host_manifest(self):
         self.assertFalse((self.root / ".claude-plugin/plugin.json").exists())
         self.assertEqual(validator.validate(self.root), [])
+
+    def test_codex_cache_rejects_skill_content_that_differs_from_recorded_hash(self):
+        skill = self.root / "skills/server-tech-design/SKILL.md"
+        skill.write_text(skill.read_text() + "\nThis packaged copy has drifted.\n")
+        self.assertEqual(validator.validate(self.root), ["Bundled server-tech-design hash mismatch: SKILL.md"])
