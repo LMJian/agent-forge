@@ -1,6 +1,6 @@
 # Agent Forge
 
-面向 AI 辅助研发与个人学习的 Skills 与插件集合，覆盖飞书事项背景收集、存量代码调研、服务端技术方案、旅行英语练习，以及从需求到实现、验证和交付的完整开发流程。可以单独使用专业 Skill，也可以通过 `harness-devflow` 组织连续研发任务，保存上下文、产物与真实检查记录。
+面向 AI 辅助研发的 Skills 与插件集合，覆盖飞书事项背景收集、存量代码调研、服务端技术方案，以及从需求到实现、验证和交付的完整开发流程。可以单独使用专业 Skill，也可以通过 `harness-devflow` 组织连续研发任务，保存上下文、产物与真实检查记录。
 
 ## 项目一览
 
@@ -10,7 +10,6 @@
 | [brownfield-recon](brownfield-recon/SKILL.md) | 独立 Skill | 调研已有代码、接口契约和失败路径，形成修改前的行为基线与保留／替换／移除判断。 |
 | [server-tech-design](server-tech-design/SKILL.md) | 独立 Skill | 编写、评审和优化服务端技术方案，讲清主流程、关键决策与相关工程约束。 |
 | [lark-context-explore](lark-context-explore/SKILL.md) | 独立 Skill | 从飞书文档、消息、会议等来源收集事项背景，形成带出处、时间线和待确认问题的交接包。 |
-| [travel-english-coach](travel-english-coach/SKILL.md) | 独立 Skill | 面向英语基础薄弱者，通过旅行场景练习表达、澄清和求助，保存学习进度并安排复习。 |
 | [codex-agent-rules](codex-agent-rules/README.md) | 用户级 `AGENTS.md` 模板（Codex、DeepSeek Harness） | 使用 Computer Use 前要求明确授权，并限制大范围读取、重复失败和冗长工具输出。 |
 
 ## 开始使用
@@ -24,7 +23,6 @@ git clone https://github.com/LMJian/agent-forge.git
 - **完整研发任务**：加载或安装克隆目录中的 `harness-devflow/`，在目标代码仓库中调用 `flow`。插件已包含两个专业 Skills 及其资源。
 - **聚焦调研或设计**：单独加载 `brownfield-recon/` 或 `server-tech-design/`，也可以让 Agent 阅读对应的 `SKILL.md`。
 - **收集飞书事项背景**：加载 `lark-context-explore/`，提供项目名、文档链接或群等线索，整理可追溯的背景包。
-- **练习旅行英语**：加载 `travel-english-coach/`，核对固定档案位置后，读取已有进度或开始首个旅行场景。
 - **设置个人执行规则**：将 `codex-agent-rules/AGENTS.md` 安装或合并到 `~/.codex/AGENTS.md`（Codex）与 `~/.agents/AGENTS.md`（DeepSeek Harness），让新会话默认遵循 Computer Use 授权与低消耗执行约定。
 
 在 Codex 安装插件后，可用 `$harness-devflow:flow` 启动；DeepSeek Harness 通过 `harness-devflow/dsh/` 打包，入口 Skill 为 `harness-devflow`。具体配置见 [插件使用说明](harness-devflow/README.md#使用)。
@@ -35,7 +33,7 @@ git clone https://github.com/LMJian/agent-forge.git
 
 DeepSeek Harness 默认从 `~/.agents/skills/` 读取用户 Skill，并支持以本地目录方式安装插件 bundle。
 
-- **独立 Skills**：`brownfield-recon`、`lark-context-explore`、`server-tech-design`、`travel-english-coach` 完整复制到 `~/.agents/skills/<name>/`。
+- **独立 Skills**：`brownfield-recon`、`lark-context-explore`、`server-tech-design` 完整复制到 `~/.agents/skills/<name>/`。
 - **完整流程**：在 DeepSeek Harness 中安装 `harness-devflow/dsh/`（Plugins → Add plugin，或插件管理器 `install_bundle`）。宿主模块注册 `harness-devflow/skills/` 下的 16 个 Skill 与入口 Skill `harness-devflow`，运行时仍是 `harness-devflow/scripts/harness.py`，不复制第二份 Skill 或契约文件。
 - **用户级规则**：`codex-agent-rules/AGENTS.md` 同步到 `~/.agents/AGENTS.md`，由 DeepSeek Harness 的用户级指令链在会话开始时读取（`~/.dsh/AGENTS.md` 优先）。
 - **宿主差异**：工具名、审批、恢复、委派和 worktree 的对应关系见 [DeepSeek Harness 宿主映射](harness-devflow/references/dsh-host.md)。
@@ -46,6 +44,8 @@ DeepSeek Harness 默认从 `~/.agents/skills/` 读取用户 Skill，并支持以
 ./scripts/sync-deepseek.sh --check
 ./scripts/sync-deepseek.sh
 ```
+
+同步和检查只处理当前清单中的文件。已从清单移除的 Skill 如果曾复制到本机，可在宿主中单独卸载。
 
 本地目录安装会链接回本仓库；插件和 Skill 正文在重启 DeepSeek Harness 或新开会话后按新版加载。
 
@@ -118,25 +118,12 @@ $lark-context-explore 根据这个飞书文档，整理项目背景、关键决�
 
 完整范围和授权边界见 [Skill 说明](lark-context-explore/SKILL.md)，离线验证方式见 [维护验证](lark-context-explore/references/evaluation.md)。
 
-## travel-english-coach：旅行英语练习
-
-面向英语基础薄弱者，以点餐、问路、机场、酒店等场景逐轮练习，重点训练表达需求、确认关键信息和主动澄清。默认采用可调整的六个月计划；根据实际表现和出行时间安排进度，区分提示后完成与无提示独立完成。文字练习只评估可观察到的文字表现，发音和听力需有相应音频证据。
-
-随包提供本地进度脚本、命令说明、教学决策场景和回归测试。进度脚本支持能力评估按名称合并、损坏档案拒写、版本冲突检查、课次与复习项查询，以及根据真实复习结果计算下次日期。
-
-学习档案默认保存在 `~/.local/share/travel-english-coach/`，与 Skill 目录分开。可通过 `settings.json` 配置其他固定目录；更新已有安装时保留原配置及档案。脚本依赖 Python 3 标准库，支持 macOS/Linux，具体命令见 [档案说明](travel-english-coach/references/progress.md)。
-
-```text
-$travel-english-coach 开始今天的练习，先读取我的学习进度。
-```
-
 ## 如何选择与组合
 
 - 只需要理解或调研现有实现：使用 `brownfield-recon`。
 - 已有清楚的需求和背景，只需要方案编写或评审：使用 `server-tech-design`。
 - 需要持续推进需求、实现、验证和交付，并保存可恢复状态：使用 `harness-devflow`。
 - 需要从飞书多种来源整理事项背景或交接材料：使用 `lark-context-explore`。
-- 需要持续练习旅行英语并接续学习进度：使用 `travel-english-coach`。
 - 需要统一 Computer Use 授权和工具输出约束：安装 `codex-agent-rules/AGENTS.md`（Codex 与 DeepSeek Harness）。
 
 两个独立 Skills 也有明确的产物交接约定，支持在不同会话中先调研、再设计：
@@ -163,15 +150,15 @@ Harness 已在 `harness-devflow/skills/` 内包含两个专业 Skill 及全部�
 ```bash
 ./scripts/sync-deepseek.sh --check
 python3 harness-devflow/scripts/validate_distribution.py
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -v
 (cd harness-devflow && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v)
 (cd lark-context-explore && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v)
-(cd travel-english-coach && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v)
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s codex-agent-rules/tests -v
 ```
 
 发行校验检查插件清单、Skill 路由、资源、文档链接、配置示例和内置专业 Skills 的文件哈希。源码目录可用时，也会比对内置与根目录副本。更新这两个专业 Skills 时，同步其内置副本与 `harness-devflow/references/bundled-skill-origins.json` 中的文件哈希。
 
-测试使用临时仓库和合成数据。真实服务访问、发布和教学效果需在对应使用环境中另行验证，具体范围见各组件的验证说明。
+测试使用临时仓库和合成数据。真实服务访问和发布需在对应使用环境中另行验证，具体范围见各组件的验证说明。
 
 ## 目录与分享
 
@@ -184,7 +171,6 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s codex-agent-rules/test
 ├── brownfield-recon/       # 独立调研 Skill 及配套资源
 ├── lark-context-explore/   # 飞书事项背景收集、证据记录和离线校验
 ├── server-tech-design/     # 独立设计 Skill 及配套资源
-├── travel-english-coach/   # 旅行英语教练、独立进度档案工具和回归测试
 └── scripts/                # sync-deepseek.sh：同步 Skill 与规则到本机
 ```
 
@@ -193,7 +179,6 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s codex-agent-rules/test
 - 完整开发流程：使用 `harness-devflow/`，按 [插件接入说明](harness-devflow/README.md#使用) 加载或安装。
 - 独立调研或设计：将 `brownfield-recon/` 或 `server-tech-design/` 完整目录放入所用宿主的 Skills 目录，也可在任务中指定其 `SKILL.md` 路径使用。
 - 飞书事项背景收集：将 `lark-context-explore/` 完整目录放入 Skills 目录，并准备已授权的 `lark-cli` 环境。
-- 旅行英语练习：将 `travel-english-coach/` 完整目录放入 Skills 目录；首次使用核对 `settings.json`，更新已有安装时保留其固定档案位置。
 - 全局执行规则：参考 [codex-agent-rules](codex-agent-rules/README.md) 将模板安装或合并到个人 Codex 主目录，或 DeepSeek Harness 的 `~/.agents/AGENTS.md`。
 - 本地同步：运行 `./scripts/sync-deepseek.sh` 更新 `~/.agents/skills/` 与 `~/.codex/AGENTS.md`，并检查 DeepSeek Harness 插件安装状态。
 

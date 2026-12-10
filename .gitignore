@@ -35,7 +35,7 @@ node_modules/
 **/.harness/runs/
 **/.harness/worktrees/
 
-# Learning records belong outside the distributed skill
+# Keep learning records from older checkouts out of Git.
 /travel-english-coach/progress.json
 /travel-english-coach/progress.previous.json
 /travel-english-coach/.progress.lock

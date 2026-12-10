@@ -19,7 +19,7 @@ SKILLS_DIR="${DSH_SKILLS_DIR:-$HOME/.agents/skills}"
 AGENTS_DIR="${DSH_AGENTS_DIR:-$HOME/.agents}"
 CODEX_HOME_DIR="${CODEX_HOME:-$HOME/.codex}"
 BACKUP_ROOT="${AGENT_FORGE_BACKUP_DIR:-$HOME/.local/share/agent-forge/backups}"
-SKILLS=(brownfield-recon lark-context-explore server-tech-design travel-english-coach)
+SKILLS=(brownfield-recon lark-context-explore server-tech-design)
 CHECK=0
 [[ "${1:-}" == "--check" ]] && CHECK=1
 
