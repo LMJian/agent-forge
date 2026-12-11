@@ -27,6 +27,8 @@ from .storage import atomic_json, inside, read_json, verify_snapshots
 MAX_FILE = 1024 * 1024
 MAX_TOTAL = 16 * MAX_FILE
 MAX_FILES = 500
+MAX_PROPOSAL_PATHS = 2000
+MAX_REPORTED_PATHS = 1000
 KINDS = ("interface", "storage", "flow")
 HELPER = Path(__file__).with_name("go_contracts.go")
 SQL_DOLLAR_QUOTE = re.compile(r"\$(?:[^\W\d]\w*)?\$")
@@ -56,10 +58,7 @@ def _excluded(name):
 def _names(root, base, proposal):
     names = vcs.git(root, "diff", "--name-only", "--no-renames", "-z", base, "--", ".", *vcs.EXCLUDES, strip=False)
     names += vcs.git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", ".", *vcs.EXCLUDES, strip=False)
-    result = sorted(set(names.split("\0")) | set(proposal))
-    result = [n for n in result if n and not _excluded(n)]
-    require(len(result) <= MAX_FILES, "Design scan exceeds 500 changed files; split the change or extend the bounded scanner")
-    return result
+    return sorted(n for n in set(names.split("\0")) | set(proposal) if n and not _excluded(n))
 
 
 def _source(root, base, name):
@@ -171,7 +170,8 @@ def scan(workflow, state, proposal_path=None):
         file = inside(root, proposal_path)
         require(file.stat().st_size <= MAX_TOTAL, "Proposal exceeds the 16MiB budget")
         proposal = read_json(file).get("files")
-        require(isinstance(proposal, dict) and len(proposal) <= MAX_FILES, "Proposal needs a bounded files map")
+        require(isinstance(proposal, dict) and len(proposal) <= MAX_PROPOSAL_PATHS,
+                f"Proposal needs a files map with at most {MAX_PROPOSAL_PATHS} paths")
         for name, value in proposal.items():
             require(isinstance(name, str) and name and not Path(name).is_absolute() and ".." not in Path(name).parts,
                     "Proposal file names must be repository-relative")
@@ -179,14 +179,22 @@ def scan(workflow, state, proposal_path=None):
             require(not _excluded(name), "Proposal cannot alter Harness evidence or excluded test files")
         proposal_ref = {"path": file.relative_to(root).as_posix(), "sha256": _hash(file.read_text())}
     fingerprint = vcs.fingerprint(root)
-    inputs, go, opaque, ignored, total = {}, {}, {}, [], 0
-    errors = []
+    supported = []
+    ignored, ignored_count = [], 0
     for name in _names(root, base, proposal):
         suffix = Path(name).suffix
         declared = [kind for kind, patterns in paths.items() if any(fnmatch.fnmatchcase(name, pat) for pat in patterns)]
         if suffix not in {".go", ".proto", ".thrift", ".sql"} and not declared:
-            ignored.append(name)
+            ignored_count += 1
+            if len(ignored) < MAX_REPORTED_PATHS:
+                ignored.append(name)
             continue
+        supported.append((name, suffix, declared))
+        require(len(supported) <= MAX_FILES,
+                f"Design scan exceeds {MAX_FILES} changed contract files; split the change or extend the bounded scanner")
+    inputs, go, opaque, total = {}, {}, {}, 0
+    errors = []
+    for name, suffix, declared in supported:
         try:
             old, new = _source(root, base, name)
             new = proposal.get(name, new)
@@ -262,6 +270,8 @@ def scan(workflow, state, proposal_path=None):
               "review_requirements": review_requirements,
               "coverage": {"supported": ["Go syntax", "Proto/Thrift contract files", "SQL", "declared contract paths"],
                            "not_analyzed": ignored, "limits": "Semantic behavior, indirect keys/TTL and unsupported languages need review"}}
+    if ignored_count > len(ignored):
+        result["coverage"]["not_analyzed_omitted"] = ignored_count - len(ignored)
     result["contract_digest"] = digest({key: result[key] for key in
                                         ("base_sha", "scanner_digest", "policy_digest", "changes", "errors")})
     return result

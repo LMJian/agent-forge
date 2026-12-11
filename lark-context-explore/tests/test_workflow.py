@@ -194,6 +194,36 @@ class WorkflowScenarios(LedgerFixture):
         with self.assertRaisesRegex(ValueError, "authorized delivery"):
             self.request(["docs", "+create"], {}, phase="collection")
 
+    def test_failed_write_receipt_must_belong_to_current_attempt(self):
+        self.probe_with_helper()
+        self.report("<document>Fixture</document>", "background.xml")
+        self.run["delivery"].update(read_only=False, document=True)
+        state.clock(self.run, "pause", reason="collection finished")
+        state.clock(self.run, "resume", phase="delivery")
+        start = {"kind": "document", "action": "start", "artifact_ids": ["background.xml"]}
+        error = {"ok": False, "identity": "user", "error": "rejected"}
+        create = ["docs", "+create", "--content", "@background.xml"]
+        operation(self.root, self.run, start)
+        first = self.request(create, error, phase="delivery", code=1)
+        result = {"kind": "document", "action": "result", "status": "failed", "call_id": first}
+        operation(self.root, self.run, {**result, "confirmed_not_applied": True, "reason": "fixture rejection"})
+        operation(self.root, self.run, start)
+        request = {**self.request_template, "argv": ["lark-cli", *create, "--as", "user"], "phase": "delivery"}
+        pending = state.prepare(self.root, self.run, request)
+        with self.assertRaisesRegex(ValueError, "not bound"):
+            operation(self.root, self.run, result)
+        self.assertEqual(self.run["operations"]["document"][-1]["status"], "inflight")
+        self.assertEqual(self.run["calls"][-1]["outcome"], "pending")
+        self.complete(pending, error, code=1)
+        result["call_id"] = pending["call_id"]
+        sealed = self.root / self.run["calls"][-1]["stdout"]["path"]
+        original = sealed.read_bytes()
+        sealed.write_bytes(b"{}")
+        with self.assertRaisesRegex(ValueError, "receipt hash changed"):
+            operation(self.root, self.run, result)
+        sealed.write_bytes(original)
+        self.assertEqual(operation(self.root, self.run, result)["status"], "failed")
+
     def test_publish_requires_visibility_from_actual_receipt(self):
         self.probe_with_helper()
         self.run["delivery"].update(read_only=False, publish=True, html=True)
@@ -212,10 +242,23 @@ class WorkflowScenarios(LedgerFixture):
         cid = self.request(["apps", "+access-scope-get", "--app-id", "app_fixture"],
                            {"ok": True, "identity": "user", "data": {"scope": "creator"}}, phase="delivery")
         operation(self.root, self.run, {"kind": "app", "action": "verify", "call_id": cid, "checks": ["creator"], "visibility_locator": "data.scope"})
-        operation(self.root, self.run, {"kind": "publish", "action": "start", "artifact_ids": ["index.html"]})
+        start_publish = {"kind": "publish", "action": "start", "artifact_ids": ["index.html"]}
+        visibility_call = self.run["calls"][-1]
+        visibility_call["argv"][4] = "app_fixture_other"
+        with self.assertRaisesRegex(ValueError, "another object"):
+            operation(self.root, self.run, start_publish)
+        visibility_call["argv"][4] = "app_fixture"
+        operation(self.root, self.run, start_publish)
+        for args in (["--app-id", "app_fixture_other"], ["--app-id=app_other"],
+                     ["--app-id", "app_fixture", "--app-id=app_other"]):
+            with self.subTest(args=args), self.assertRaisesRegex(ValueError, "verified app"):
+                self.request(["apps", "+html-publish", *args, "--path", "index.html"], {}, phase="delivery")
         cid = self.request(["apps", "+html-publish", "--app-id", "app_fixture", "--path", "index.html"],
                            {"ok": True, "identity": "user", "data": {"release_id": "release_fixture"}}, phase="delivery")
         operation(self.root, self.run, {"kind": "publish", "action": "result", "status": "submitted", "call_id": cid, "receipt": {"release_id": "release_fixture"}})
+        with self.assertRaisesRegex(ValueError, "verified app"):
+            self.request(["apps", "+release-get", "--app-id", "app_other", "--release-id", "release_fixture"],
+                         {}, phase="delivery")
         wrong = self.request(["apps", "+release-get", "--app-id", "app_fixture", "--release-id", "other_release"],
                              {"ok": True, "identity": "user", "data": {"status": "finished", "online_url": "https://example.invalid/live"}}, phase="delivery")
         with self.assertRaisesRegex(ValueError, "another object"):
@@ -224,6 +267,9 @@ class WorkflowScenarios(LedgerFixture):
                            {"ok": True, "identity": "user", "data": {"status": "finished", "online_url": "https://example.invalid/live"}}, phase="delivery")
         operation(self.root, self.run, {"kind": "publish", "action": "result", "status": "succeeded", "call_id": cid, "receipt": {"url": "https://example.invalid/live"}})
         self.assertEqual([], delivery_checks(self.root, self.run))
+        release_call = next(c for c in self.run["calls"] if c["id"] == cid)
+        release_call["argv"][4] = "app_fixture_other"
+        self.assertTrue(any("verified app" in issue for issue in delivery_checks(self.root, self.run)))
 
 
 if __name__ == "__main__":

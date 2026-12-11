@@ -65,7 +65,7 @@ DeepSeek Harness 默认从 `~/.agents/skills/` 读取用户 Skill，并支持以
 
 旧任务保留原先的 `light`/`standard`/`release`、引导执行和审批要求。
 交付终点仍包括 `local`、`pushed`、`pr`、`merged`、`deployed`；对外动作不因流程配置自动获得授权。
-不再维护其他宿主的插件入口，保留旧状态读取和已有适配器只为保护已开始的工作。
+Codex 插件和 DeepSeek Harness bundle 共用同一份运行时与 Skills，已有任务状态仍可读取。
 
 ```text
 $harness-devflow:flow 实现导出功能，先证明关键可行性，自动自测后交付本地版本。
@@ -145,20 +145,16 @@ Harness 已在 `harness-devflow/skills/` 内包含两个专业 Skill 及全部�
 
 ## 维护与验证
 
-在仓库根目录运行：
+本地和 GitHub Actions 共用检查入口。准备 Python 3.10+、Git、Go、ripgrep 和 Node.js 后运行：
 
 ```bash
-./scripts/sync-deepseek.sh --check
-python3 harness-devflow/scripts/validate_distribution.py
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -v
-(cd harness-devflow && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v)
-(cd lark-context-explore && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v)
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s codex-agent-rules/tests -v
+./scripts/check.sh
+./scripts/check.sh sync dsh  # 只检查同步和 DeepSeek Harness 注册
 ```
 
 发行校验检查插件清单、Skill 路由、资源、文档链接、配置示例和内置专业 Skills 的文件哈希。源码目录可用时，也会比对内置与根目录副本。更新这两个专业 Skills 时，同步其内置副本与 `harness-devflow/references/bundled-skill-origins.json` 中的文件哈希。
 
-测试使用临时仓库和合成数据。真实服务访问和发布需在对应使用环境中另行验证，具体范围见各组件的验证说明。
+测试使用临时仓库、合成数据和 DeepSeek Harness 宿主替身。核对自己的安装副本时，单独运行 `./scripts/sync-deepseek.sh --check`。真实服务访问和宿主安装在对应使用环境中验证。
 
 ## 目录与分享
 

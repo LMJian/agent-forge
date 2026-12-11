@@ -1,0 +1,24 @@
+{
+  "schema_version": 2,
+  "base_ref": "main",
+  "checks": {
+    "affected": {
+      "argv": ["./scripts/check.sh", "--affected"],
+      "tier": "critical",
+      "timeout_seconds": 960,
+      "scope": {
+        "targets": {
+          "sync": ["scripts/sync-deepseek.sh", "scripts/tests/*.py"],
+          "harness": ["harness-devflow/harness/**", "harness-devflow/tests/**", "harness-devflow/scripts/**", "harness-devflow/adapters/**"],
+          "lark": ["lark-context-explore/**"],
+          "rules": ["codex-agent-rules/**"],
+          "distribution": ["README.md", "brownfield-recon/**", "server-tech-design/**", "harness-devflow/**"],
+          "dsh": ["harness-devflow/dsh/**", "harness-devflow/skills/**", "scripts/tests/test_deepseek_registration.mjs"]
+        },
+        "full_on": ["scripts/check.sh", ".github/**", ".harness/project.json"]
+      }
+    },
+    "regression": {"argv": ["./scripts/check.sh"], "timeout_seconds": 960}
+  },
+  "stage_checks": {"review": ["affected", "regression"], "integration": []}
+}

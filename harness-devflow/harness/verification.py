@@ -36,6 +36,11 @@ def plan(workflow, module=None):
     from .quality import cases, progress
     definitions = cases(workflow, state)
     checks = []
+    snapshot = None
+    cwd = workflow.root
+    if module and state["modules"].get(module, {}).get("worktree"):
+        from pathlib import Path
+        cwd = Path(state["modules"][module]["worktree"])
     for name in ordered_checks(state, module):
         spec = state["config"]["checks"][name]
         previous = next((r for r in reversed(state["runs"]) if r["kind"] == "check" and r["name"] == name and not r.get("reused_from")), None)
@@ -45,6 +50,14 @@ def plan(workflow, module=None):
                        "cases": [c["id"] for c in definitions if c.get("check") == name],
                        "reuse_from": source["id"] if source else None, "reuse_reason": reason,
                        "estimated_seconds": 0 if source else previous.get("duration_seconds") if previous else None})
+        if "scope" in spec:
+            from .check_scope import collect, select
+            if module and not state["modules"].get(module, {}).get("worktree"):
+                checks[-1]["scope"] = {"mode": "pending", "reason": "Prepare the module checkout first"}
+            else:
+                if snapshot is None:
+                    snapshot = collect(cwd, state["base_sha"])
+                checks[-1]["scope"] = select(cwd, state["base_sha"], spec["scope"], snapshot=snapshot)
     return {"checks": checks, "estimated_seconds": round(sum(c["estimated_seconds"] or 0 for c in checks), 3),
             "unknown_durations": sum(c["estimated_seconds"] is None for c in checks),
             "estimate_basis": "Last actual command durations; excludes unknown checks and manual/device work",
@@ -55,7 +68,9 @@ def verify(workflow, module=None, fresh=False):
     state = workflow.load()
     stage = current(state)
     require(stage in {"implement", "review", "integration"}, "Verify during implementation or final verification")
-    workflow.enter(stage)
+    entered = workflow.enter(stage, recover_checks=module is None)
+    # Recovery requires a real execution. Reuse and delivery still enforce strict consistency.
+    fresh = fresh or entered["status"] == "stale"
     require((module is not None) == (stage == "implement"), "Implementation needs --module; final verification uses the owning checkout")
     names = ordered_checks(state, module)
     require(names, "Configure real verification commands first")
@@ -74,6 +89,11 @@ def verify(workflow, module=None, fresh=False):
         results.append({"name": name, "id": receipt["id"], "status": receipt["status"],
                         "error": receipt.get("error"),
                         "reused_from": receipt.get("reused_from")})
+        if "scope" in receipt:
+            results[-1]["scope"] = receipt["scope"]
+        if "analysis" in receipt:
+            results[-1]["analysis"] = {"coverage": receipt["analysis"]["coverage"],
+                                       "findings_count": len(receipt["analysis"]["findings"])}
         if module is None and receipt["status"] in {"passed", "failed"}:
             from .quality import cases, record_bodies
             bodies = [{"case": case["id"], "status": receipt["status"], "check": receipt["id"],

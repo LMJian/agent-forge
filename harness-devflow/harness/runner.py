@@ -39,7 +39,7 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
     require(kind in {"check", "adapter", "capability"}, "Unknown command kind")
     with file_lock(workflow.lock_path):
         state = workflow.load()
-        workflow.consistent(state)
+        workflow.consistent(state, recover_checks=kind == "check" and module is None)
         require(not any(r["status"] == "unresolved" for r in state["runs"]),
                 "An execution outcome is unresolved; reconcile it before starting another command")
         stage = current(state)
@@ -95,12 +95,20 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
         execution = resolve(state["config"]["host"], state["workflow"]["assistance"])
         run_id = uuid.uuid4().hex
         code = vcs.fingerprint(cwd)
+        scope = None
+        if kind == "check" and "scope" in spec:
+            from .check_scope import select
+            scope = select(cwd, state["base_sha"], spec["scope"])
         from .reuse import inputs as reuse_inputs
-        reusable = reuse_inputs(workflow, state, spec, cwd) if kind == "check" and execution["command"] == "builtin" else None
-        token = digest({"task": workflow.task, "stage": stage, "epoch": epoch,
-                        "name": name, "module": module, "code": code, "config": state["execution_hash"],
-                        "capability": capability_use["source_digest"] if capability_use else None,
-                        "argv": spec["argv"]})
+        reusable = (reuse_inputs(workflow, state, spec, cwd, scope=scope)
+                    if kind == "check" and execution["command"] == "builtin" else None)
+        run_inputs = {"task": workflow.task, "stage": stage, "epoch": epoch,
+                      "name": name, "module": module, "code": code, "config": state["execution_hash"],
+                      "capability": capability_use["source_digest"] if capability_use else None,
+                      "argv": spec["argv"]}
+        if scope is not None:
+            run_inputs["scope"] = scope
+        token = digest(run_inputs)
         directory = inside(workflow.root, workflow.directory / "commands" / run_id)
         directory.mkdir(parents=True)
         budget_inputs = snapshots(cwd, spec["budget"]["inputs"]) if kind == "check" and "budget" in spec else []
@@ -125,6 +133,8 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
                    "idempotency_key": token,
                    "prior_results": [r.get("response") for r in state["runs"]
                                      if r["kind"] == "adapter" and r["status"] == "passed"]}
+        if scope is not None:
+            request["check_scope"] = receipt["scope"] = scope
         atomic_json(directory / "request.json", request)
         workflow.save(state, "command_started", run_id=run_id, stage=stage)
     # Do not hold a state lock over external I/O. Parallel module checks remain independent.
@@ -134,6 +144,8 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
                        HARNESS_IDEMPOTENCY_KEY=token)
     if kind == "check" and "budget" in spec:
         environment["HARNESS_METRICS_FILE"] = str(directory / "metrics.json")
+    if kind == "check" and spec.get("findings"):
+        environment["HARNESS_FINDINGS_FILE"] = str(directory / "findings.json")
     result = {"exit_code": None, "timed_out": False, "response": None, "error": None, "outcome": "unknown"}
     began = time.monotonic()
     replacements = {"{plugin_root}": str(Path(__file__).resolve().parent.parent),
@@ -168,6 +180,17 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
             if result["budget"]["status"] != "passed":
                 failed = [m["metric"] for m in result["budget"]["metrics"] if m["status"] == "failed"]
                 result["error"] = "Engineering budget exceeded: " + ", ".join(failed)
+        if kind == "check" and spec.get("findings"):
+            from .review_findings import read_check_report
+            try:
+                analysis = read_check_report(directory / "findings.json")
+            except (HarnessError, OSError) as error:
+                analysis = {"coverage": {"status": "unavailable", "reason": str(error)[:240]}, "findings": []}
+            result["analysis"] = analysis
+            if analysis["coverage"]["status"] != "complete":
+                result["error"] = result["error"] or analysis["coverage"]["reason"]
+            elif any(f["severity"] == "blocker" for f in analysis["findings"]):
+                result["error"] = result["error"] or "Static findings contain unresolved blockers"
         if kind == "adapter" and result["exit_code"] == 0:
             require((directory / "stdout.log").stat().st_size <= MAX_RESPONSE_BYTES,
                     "Adapter response exceeds 1 MiB; put diagnostics on stderr")
@@ -183,6 +206,9 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
         result["error"] = str(error)
     except KeyboardInterrupt:
         result["error"] = "Interrupted; inspect command logs and external state before retrying"
+    if kind == "check" and spec.get("findings") and "analysis" not in result:
+        reason = result["error"] or "Analyzer did not complete"
+        result["analysis"] = {"coverage": {"status": "unavailable", "reason": reason[:240]}, "findings": []}
     with file_lock(workflow.lock_path):
         latest = workflow.load(active=False, config_check=False)
         receipt = next(r for r in latest["runs"] if r["id"] == run_id)
@@ -195,6 +221,8 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
         if after != code and not (kind == "adapter" and stage == "interfaces"):
             receipt.update(status="failed", error="Code changed during command execution; commit and rerun")
         receipt["fingerprint"] = after
+        if scope is not None and not reusable and select(cwd, latest["base_sha"], spec["scope"]) != scope:
+            receipt.update(status="failed", error="Check scope changed during execution")
         if reusable:
             try:
                 require(reusable == reuse_inputs(workflow, latest, spec, cwd),
@@ -210,27 +238,41 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
             receipt.update(status="failed", error="Configuration changed during command execution")
         if result["outcome"] == "unknown" and (kind == "adapter" or execution["command"] == "native"):
             receipt["status"] = "unresolved"
-        receipt["evidence"] = snapshots(workflow.root, [str(p) for p in directory.iterdir() if p.is_file() and p.stat().st_size])
+        receipt["evidence"] = snapshots(workflow.root, [str(p) for p in directory.iterdir()
+                                                         if not p.is_symlink() and p.is_file() and p.stat().st_size])
         workflow.save(latest, "command_finished", run_id=run_id, status=receipt["status"])
         return receipt
+
+
+def live_process(receipt: dict) -> int | None:
+    if receipt["status"] != "running":
+        return None
+    for pid in (receipt.get("owner_pid"), receipt.get("child_pid")):
+        if not pid:
+            continue
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            pass
+        return pid
+    return None
+
+
+def needs_reconciliation(receipt: dict) -> bool:
+    # A signal-zero process probe is non-signaling on POSIX.
+    return receipt["status"] == "unresolved" or (os.name == "posix" and live_process(receipt) is None)
 
 
 def reconcile(workflow: Workflow, run_id: str, reason: str) -> dict:
     nonempty(reason, "reason (include external reconciliation when applicable)")
     with file_lock(workflow.lock_path):
-        state = workflow.load()
+        state = workflow.load(config_check=False)
         receipt = next((r for r in state["runs"] if r["id"] == run_id), None)
         require(receipt and receipt["status"] in {"running", "unresolved"}, "No interrupted or unresolved command")
-        for pid in ((receipt.get("owner_pid"), receipt.get("child_pid")) if receipt["status"] == "running" else ()):
-            if not pid:
-                continue
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                continue
-            except PermissionError:
-                raise HarnessError("Command process may still be alive; inspect it first")
-            raise HarnessError(f"Process {pid} is still alive; do not abandon live commands")
+        pid = live_process(receipt)
+        require(pid is None, f"Process {pid} is still alive or cannot be inspected; do not abandon live commands")
         receipt.update(status="failed", error=reason, finished_at=now())
         workflow.save(state, "command_reconciled", run_id=run_id, reason=reason)
         return receipt

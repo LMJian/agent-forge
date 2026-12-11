@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 from unittest.mock import patch
 
-from harness import gates, guidance, runner
+from harness import gates, guidance, runner, verification
 from harness import git as vcs
 from harness.context import acknowledge, references
 from harness.engine import Workflow
@@ -237,6 +237,40 @@ class ExistingChangesTests(RepoCase):
         state["config"]["checks"]["unit"]["reuse"]["across_stages"] = True
         with self.assertRaisesRegex(HarnessError, "newer failed"):
             check_reuse.validate_receipt(self.flow, state, passed)
+
+    def test_failed_integration_check_can_run_fresh_without_reopening_review(self):
+        config_path = self.root / ".harness/project.json"
+        config = read_json(config_path)
+        config["stage_checks"]["integration"] = ["unit"]
+        config["checks"]["unit"]["reuse"]["across_stages"] = True
+        atomic_json(config_path, config)
+        self.commit("Select an integration check using the same declared inputs")
+        self.start_review()
+        passed = self.check()
+        self.finish_review()
+        self.flow.enter("integration")
+        with patch("harness.runner.executors.execute", return_value={
+            "exit_code": 1, "timed_out": False, "outcome": "completed",
+        }):
+            failed = verification.verify(self.flow, fresh=True)
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(self.flow.status()["status"], "stale")
+        with self.assertRaisesRegex(HarnessError, "newer failed"):
+            gates.gate(self.flow)
+
+        self.write(".local-toolchain", "different input")
+        with self.assertRaisesRegex(HarnessError, "inputs"):
+            verification.verify(self.flow)
+        self.write(".local-toolchain", "fixture-runtime-1")
+        retried = verification.verify(self.flow)
+        self.assertEqual((retried["status"], retried["executed"], retried["reused"]), ("passed", 1, 0))
+        self.assertIsNone(retried["checks"][0]["reused_from"])
+        self.assertEqual(self.flow.status()["stages"]["review"], "done")
+        state = self.flow.load()
+        self.assertEqual(self.flow.report_for(state, "review")["checks"], [passed["id"]])
+        with self.assertRaisesRegex(HarnessError, "newer failed"):
+            check_reuse.validate_source(self.flow, state, "unit", passed["id"])
+        self.assertEqual(self.cli("submit", "--result", str(self.body("integration")))["status"], "complete")
 
 
 class ScopedContextTests(RepoCase):

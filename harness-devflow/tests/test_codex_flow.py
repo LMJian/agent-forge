@@ -115,6 +115,25 @@ class CodexFlowTests(RepoCase):
         self.assertNotIn("checkpoint", packet["action"]["instruction"])
         self.assertEqual(packet["verification_command"][-3:], ["verify", "--module", "core"])
 
+    def test_integration_retry_restores_command_case_after_review(self):
+        self.cli("configure-flow", "--enable", "integration", "--reason", "Exercise a post-review check retry")
+        self.implement()
+        self.cli("verify")
+        self.cli("submit", "--result", str(self.body("review")))
+        self.cli("next")
+        with patch("harness.runner.executors.execute", return_value={
+            "exit_code": 1, "timed_out": False, "outcome": "completed",
+        }):
+            failed = verify(self.flow, fresh=True)
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(self.flow.status()["test_progress"]["failed"], 1)
+        packet = self.cli("next")
+        self.assertEqual(packet["action"]["command"][-2:], ["verify", "--fresh"])
+        retried = verify(self.flow)
+        self.assertEqual((retried["executed"], retried["reused"], retried["status"]), (1, 0, "passed"))
+        self.assertEqual(self.flow.status()["test_progress"]["passed"], 1)
+        self.assertEqual(self.cli("submit", "--result", str(self.body("integration")))["status"], "complete")
+
     def test_command_cases_are_recorded_atomically_without_per_case_repository_scans(self):
         original = self.details["scenarios"][0]
         self.details["scenarios"] = [{**original, "id": "case-" + str(i)} for i in range(8)]

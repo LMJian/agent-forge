@@ -141,9 +141,12 @@ class Workflow:
             self.save(state, "start", workflow=workflow)
         return self.summary(state)
 
-    def stale(self, state: dict) -> list[dict]:
+    def stale(self, state: dict, *, recover_checks: bool = False) -> list[dict]:
         problems = []
         code = None
+        active = current(state)
+        retry_stage = active if recover_checks and active in {"review", "integration"} else None
+        retry_names = state["config"]["stage_checks"].get(retry_stage, [])
         for stage in STAGES:
             item = state["stages"][stage]
             if item["status"] != "done":
@@ -154,20 +157,23 @@ class Workflow:
                     code = code or vcs.fingerprint(self.root)
                     require(item.get("fingerprint") == code, "Code changed after verification")
                 if stage in {"review", "integration"}:
-                    from .quality import enabled, closure
-                    if enabled(state):
-                        closure(self, state)
                     from .reuse import validate_receipt
                     report = self.report_for(state, stage)
+                    retry_failures = set()
                     for receipt in state["runs"]:
                         if receipt["id"] in report.get("checks", []):
-                            validate_receipt(self, state, receipt)
+                            retry_failures.update(validate_receipt(
+                                self, state, receipt, finalized=True,
+                                retry_stage=retry_stage if receipt["name"] in retry_names else None))
+                    from .quality import enabled, closure
+                    if enabled(state):
+                        closure(self, state, finalized=True, retry_failures=retry_failures, retry_stage=retry_stage)
             except (HarnessError, ValueError, KeyError) as error:
                 problems.append({"stage": stage, "reason": str(error)})
         return problems
 
-    def consistent(self, state: dict) -> None:
-        problems = self.stale(state)
+    def consistent(self, state: dict, *, recover_checks: bool = False) -> None:
+        problems = self.stale(state, recover_checks=recover_checks)
         require(not problems, f"Evidence is stale; reopen {problems[0]['stage'] if problems else ''}: {problems}")
 
     def summary(self, state: dict) -> dict:
@@ -221,10 +227,10 @@ class Workflow:
             self.save(state, "branch_bound", reason=reason, branch=state["branch"])
             return self.summary(state)
 
-    def enter(self, stage: str) -> dict:
+    def enter(self, stage: str, *, recover_checks: bool = False) -> dict:
         with file_lock(self.lock_path):
             state = self.load()
-            self.consistent(state)
+            self.consistent(state, recover_checks=recover_checks)
             require(current(state) == stage, f"Expected stage {current(state)}, not {stage}")
             item = state["stages"][stage]
             if item["status"] == "running":
@@ -239,6 +245,18 @@ class Workflow:
     def report_for(self, state: dict, stage: str) -> dict:
         return read_json(inside(self.root, state["stages"][stage]["report"]))
 
+    def check_receipt(self, state: dict, receipt: dict, stage: str, code: str) -> None:
+        run_id = receipt["id"]
+        require(receipt["kind"] == "check" and receipt["stage"] == stage and
+                receipt["epoch"] == state["stages"][stage]["epoch"] and
+                receipt["status"] == "passed" and receipt.get("module") is None,
+                f"Invalid or failed check receipt: {run_id}")
+        require(receipt["fingerprint"] == code and receipt["config_hash"] == state["execution_hash"],
+                f"Stale check receipt: {run_id}")
+        verify_snapshots(self.root, receipt["evidence"])
+        from .reuse import validate_receipt
+        validate_receipt(self, state, receipt)
+
     def check_receipts(self, state: dict, report: dict, stage: str) -> None:
         names = state["config"]["stage_checks"].get(stage, [])
         require(bool(names), f"Configure at least one stage_checks.{stage} command; no checks ran")
@@ -249,15 +267,7 @@ class Workflow:
         for run_id in ids:
             require(run_id in runs, f"Unknown check receipt {run_id}")
             receipt = runs[run_id]
-            require(receipt["kind"] == "check" and receipt["stage"] == stage and
-                    receipt["epoch"] == state["stages"][stage]["epoch"] and
-                    receipt["status"] == "passed" and receipt.get("module") is None,
-                    f"Invalid or failed check receipt: {run_id}")
-            require(receipt["fingerprint"] == code and receipt["config_hash"] == state["execution_hash"],
-                    f"Stale check receipt: {run_id}")
-            verify_snapshots(self.root, receipt["evidence"])
-            from .reuse import validate_receipt
-            validate_receipt(self, state, receipt)
+            self.check_receipt(state, receipt, stage, code)
             found.add(receipt["name"])
         require(set(names) <= found, f"Missing required checks: {sorted(set(names) - found)}")
 
@@ -395,6 +405,26 @@ class Workflow:
                 require(isinstance(item, dict) and item.get("status") in {"pass", "not_applicable"},
                         f"Release checklist {key} is not satisfied")
                 nonempty(item.get("evidence"), f"release.checklist.{key}.evidence")
+            local_checks = details.get("local_checks", [])
+            require(isinstance(local_checks, list) and len(local_checks) <= 64,
+                    "release.details.local_checks must be a bounded list")
+            referenced_stages, check_ids = {}, set()
+            for item in local_checks:
+                require(isinstance(item, dict), "Each local release check needs an id and a receipt")
+                key = identifier(item.get("id"))
+                require(key not in check_ids, f"Duplicate local release check: {key}")
+                check_ids.add(key)
+                run_id = nonempty(item.get("receipt"), f"release.local_checks.{key}.receipt")
+                receipt = next((run for run in state["runs"] if run["id"] == run_id), None)
+                require(receipt and receipt["kind"] == "check" and receipt["stage"] in {"review", "integration"}
+                        and state["stages"][receipt["stage"]]["status"] == "done",
+                        f"Local release check {key} needs a receipt from a completed review or integration stage")
+                check_stage = receipt["stage"]
+                if check_stage not in referenced_stages:
+                    # Completion and approval already validate finalized upstream evidence.
+                    referenced_stages[check_stage] = set(self.report_for(state, check_stage)["checks"])
+                require(run_id in referenced_stages[check_stage], f"Local release check {key} needs the accepted receipt")
+                artifacts = [*artifacts, *(e["path"] for e in receipt["evidence"])]
             if state["stages"]["pr"]["status"] == "done":
                 require(state["stages"]["monitor"]["status"] == "done", "Release requires observed PR merge")
         elif stage == "knowledge":

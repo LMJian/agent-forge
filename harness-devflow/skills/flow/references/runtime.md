@@ -116,6 +116,10 @@ Checkpoint, module completion and final review use the same check-freshness rule
 failed execution of the same stage/module check in the same checkout supersedes an old pass.
 Explicit `across_stages` policy extends that rule across stages. Declared inputs and expiry
 are rechecked at completion; another checkout's failure does not supersede an independent result.
+If an active verification stage caused the cross-stage failure, `verify --fresh` can run real
+checks while its upstream evidence waits for recovery. A fresh passing check in the same stage
+with identical declared inputs restores the finalized upstream evidence. Older receipts still
+cannot be reused across the intervening failure, and completion or delivery still requires valid evidence.
 Module completion waits for that module's in-flight checks; an old pass cannot bypass them.
 
 Review also validates `details.behavior_review` for the conditional areas emitted in

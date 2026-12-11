@@ -134,7 +134,7 @@ def validate_journey(state, details, scenarios):
     require(witnessed == set(by_id), "Journey has untested steps; keep runtime/permission gaps pending instead of removing them")
 
 
-def valid_check(workflow, state, run_id, name=None, *, code=None):
+def valid_check(workflow, state, run_id, name=None, *, code=None, finalized=False, retry_stage=None):
     receipt = next((r for r in state["runs"] if r["id"] == run_id), None)
     require(receipt and receipt["kind"] == "check" and receipt["status"] == "passed" and
             (name is None or receipt["name"] == name), "Case needs its actual successful configured check")
@@ -143,7 +143,8 @@ def valid_check(workflow, state, run_id, name=None, *, code=None):
             receipt["cwd"] == str(workflow.root), "Case check is stale or belongs to another checkout")
     verify_snapshots(workflow.root, receipt["evidence"])
     from .reuse import validate_receipt
-    validate_receipt(workflow, state, receipt)
+    validate_receipt(workflow, state, receipt, finalized=finalized,
+                     retry_stage=retry_stage if receipt["name"] in state["config"]["stage_checks"].get(retry_stage, []) else None)
     return receipt
 
 
@@ -153,12 +154,13 @@ def cases(workflow, state):
     return workflow.report_for(state, "intake")["details"]["scenarios"]
 
 
-def latest(workflow, state):
+def latest(workflow, state, *, retry_failures=()):
     epoch = state["stages"]["intake"]["epoch"]
-    return {r["case"]: r for r in state.get("case_results", []) if r["intake_epoch"] == epoch}
+    return {r["case"]: r for r in state.get("case_results", []) if r["intake_epoch"] == epoch
+            and r.get("check") not in retry_failures}
 
 
-def result_status(workflow, state, case, result, code, checks):
+def result_status(workflow, state, case, result, code, checks, *, finalized=False, retry_stage=None):
     if result is None:
         return "pending"
     try:
@@ -169,7 +171,8 @@ def result_status(workflow, state, case, result, code, checks):
             key = (result["check"], case["check"])
             if key not in checks:
                 checks[key] = False
-                valid_check(workflow, state, result["check"], case["check"], code=code)
+                valid_check(workflow, state, result["check"], case["check"], code=code,
+                            finalized=finalized, retry_stage=retry_stage)
                 checks[key] = True
             require(checks[key], "Case check is stale")
     except (HarnessError, KeyError, ValueError):
@@ -177,15 +180,17 @@ def result_status(workflow, state, case, result, code, checks):
     return result["status"]
 
 
-def progress(workflow, state):
+def progress(workflow, state, *, finalized=False, retry_failures=(), retry_stage=None):
     try:
         definitions = cases(workflow, state)
     except (HarnessError, KeyError, TypeError) as error:
         return {"total": 0, "remaining": None, "status": "unavailable", "error": str(error), "cases": []}
-    records, code = latest(workflow, state), vcs.fingerprint(workflow.root) if definitions else None
+    records = latest(workflow, state, retry_failures=retry_failures)
+    code = vcs.fingerprint(workflow.root) if definitions else None
     checks = {}  # Only this query shares validation; the next query checks evidence afresh.
     items = [{"id": c["id"], "executor": c["executor"], "level": c["level"],
-              "batch": c.get("batch"), "status": result_status(workflow, state, c, records.get(c["id"]), code, checks)}
+              "batch": c.get("batch"), "status": result_status(workflow, state, c, records.get(c["id"]), code, checks,
+                                                                finalized=finalized, retry_stage=retry_stage)}
              for c in definitions]
     counts = dict.fromkeys(("pending", "passed", "failed", "blocked", "waived", "stale"), 0)
     counts.update(Counter(i["status"] for i in items))
@@ -211,10 +216,6 @@ def record_bodies(workflow, bodies):
     require(bodies, "No case results to record")
     with file_lock(workflow.lock_path):
         state = workflow.load()
-        # A newly observed failure can invalidate a completed review; retain that failure
-        # even then. Positive outcomes still require the normal reopen/repair path.
-        if any(body.get("status") not in {"failed", "blocked"} for body in bodies):
-            workflow.consistent(state)
         require(not any(r["status"] in {"running", "unresolved"} for r in state["runs"]), "Resolve active commands first")
         from .engine import current
         stage = current(state)
@@ -250,6 +251,10 @@ def record_bodies(workflow, bodies):
                             "intake_epoch": state["stages"]["intake"]["epoch"], "at": now(),
                             "fingerprint": code, "config_hash": state["execution_hash"]})
         state.setdefault("case_results", []).extend(results)
+        # A verified rerun can restore the case invalidated by the previous attempt.
+        # Validate the prospective case results under the lock before saving them.
+        if any(result["status"] not in {"failed", "blocked"} for result in results):
+            workflow.consistent(state)
         if len(results) == 1:
             workflow.save(state, "case_recorded", case=results[0]["case"], status=results[0]["status"])
         else:
@@ -257,8 +262,8 @@ def record_bodies(workflow, bodies):
         return progress(workflow, state)
 
 
-def closure(workflow, state):
-    result = progress(workflow, state)
+def closure(workflow, state, *, finalized=False, retry_failures=(), retry_stage=None):
+    result = progress(workflow, state, finalized=finalized, retry_failures=retry_failures, retry_stage=retry_stage)
     require(result["total"] and result["remaining"] == 0,
             f"Acceptance incomplete: {result['remaining']} case(s) pending/failed/blocked/stale; inspect test-progress")
     # Pin all product/manual evidence in the final review, including explicit exclusions.

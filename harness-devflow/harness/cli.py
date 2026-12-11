@@ -270,7 +270,7 @@ def execute(args: argparse.Namespace) -> dict:
     if cmd == "configure-flow":
         return w.configure_flow(selected_options(args), args.reason)
     if cmd == "status":
-        return w.status()
+        return guidance.inspect(w)
     if cmd == "design-check":
         from .design_guard import check
         return check(w, args.output, args.proposal)
@@ -355,6 +355,35 @@ def execute(args: argparse.Namespace) -> dict:
                 item = state["stages"][stage]
                 evidence = item.get("report", item.get("reason", "")).replace("|", "\\|").replace("\n", " ")
                 lines.append(f"| {stage} | {item['status']} | {evidence} |")
+            diagnostics = guidance.packet(w, state, summary, with_context=False)["diagnostics"]
+            lines.extend(["", "## Recovery", ""])
+            if diagnostics["next_command"]:
+                import shlex
+                lines.extend(["```sh", shlex.join(diagnostics["next_command"]), "```", ""])
+            for problem in diagnostics["blockers"]:
+                lines.append(f"- {problem['stage']}: {' '.join(problem['reason'].split())[:500]}")
+            for run in diagnostics["recent_failures"]:
+                lines.append(f"- {run['stage']} / {run['name']}: {' '.join(run['error'].split())}")
+            review = next((item for item in diagnostics["evidence"] if item["stage"] == "review" and item["status"] == "current"), None)
+            if review:
+                from .review_findings import coverage_lines
+                report = read_json(inside(w.root, review["report"]))
+                coverage = coverage_lines(report)
+                if coverage:
+                    lines.extend(["", "## Static analysis coverage", "", *coverage])
+                findings = report.get("findings", [])
+                lines.extend(["", f"## Review findings ({len(findings)})", ""])
+                for finding in findings[:20]:
+                    disposition = " [resolved]" if finding.get("resolved") is True else ""
+                    location = ""
+                    if isinstance(finding.get("path"), str):
+                        line = f":{finding['line']}" if type(finding.get("line")) is int else ""
+                        location = f" `{finding['path']}{line}`"
+                    sources = ", ".join(s for s in finding["sources"] if isinstance(s, str)) if isinstance(finding.get("sources"), list) else ""
+                    lines.append(f"- {finding['severity']}{disposition}{location}: {' '.join(finding['message'].split())[:500]}"
+                                 + (f" ({sources})" if sources else ""))
+                if len(findings) > 20:
+                    lines.append(f"- {len(findings) - 20} more findings in {review['report']}")
             if state.get("capability_uses"):
                 lines.extend(["", "## Capability provenance", ""])
                 for use in state["capability_uses"]:

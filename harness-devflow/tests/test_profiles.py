@@ -121,7 +121,12 @@ class ProfileTests(RepoCase):
         self.flow.enter("release")
         checks = {k: {"status": "pass", "evidence": "Local fixture release evidence"}
                   for k in ("verification", "rollback", "observability", "risks")}
-        path = self.report("release", details={"checklist": checks})
+        detail = {"checklist": checks, "local_checks": [{"id": "local-regression", "receipt": "unaccepted"}]}
+        with self.assertRaisesRegex(HarnessError, "completed review or integration"):
+            self.flow.complete("release", str(self.report("release", details=detail)), request_approval=True)
+        review_receipt = self.flow.report_for(self.flow.load(), "review")["checks"][0]
+        detail["local_checks"][0]["receipt"] = review_receipt
+        path = self.report("release", details=detail)
         result = self.flow.complete("release", str(path), request_approval=True)
         self.assertEqual(result["status"], "waiting_human")
         with self.assertRaises(HarnessError):

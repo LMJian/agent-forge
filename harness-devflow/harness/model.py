@@ -154,7 +154,8 @@ def resolve_workflow(config: dict, overrides: dict | None = None) -> dict:
 
 def validate_command(spec: Any, label: str, *, adapter: bool = False) -> None:
     require(isinstance(spec, dict), f"{label} must be an object")
-    require(set(spec) <= ({"argv", "timeout_seconds", "effect"} if adapter else {"argv", "timeout_seconds", "reuse", "proof", "tier", "budget"}),
+    require(set(spec) <= ({"argv", "timeout_seconds", "effect"} if adapter else
+                          {"argv", "timeout_seconds", "reuse", "proof", "tier", "budget", "scope", "findings"}),
             f"Unknown command option in {label}")
     if not adapter:
         if "budget" in spec:
@@ -164,6 +165,12 @@ def validate_command(spec: Any, label: str, *, adapter: bool = False) -> None:
                 f"Invalid proof boundary in {label}")
         require(spec.get("tier", "regression") in {"critical", "regression", "packaging"},
                 f"Invalid verification tier in {label}")
+        if "scope" in spec:
+            from .check_scope import validate
+            require(spec.get("tier") == "critical" and spec.get("proof", "component") in {"static", "component"},
+                    f"{label}.scope is for critical static or component checks")
+            validate(spec["scope"], label)
+        require(type(spec.get("findings", False)) is bool, f"{label}.findings must be boolean")
     argv = spec.get("argv")
     require(isinstance(argv, list) and bool(argv), f"{label}.argv must be a nonempty array")
     for arg in argv:
@@ -209,6 +216,8 @@ def validate_config(data: Any) -> dict:
     for stage, checks in config["stage_checks"].items():
         strings(checks, f"stage_checks.{stage}", empty=True)
         require(set(checks) <= set(config["checks"]), f"Unknown check in stage_checks.{stage}")
+        require(not checks or any("scope" not in config["checks"][name] for name in checks),
+                f"stage_checks.{stage} needs an unscoped check alongside scoped prechecks")
     for stage, spec in config["adapters"].items():
         require(stage in ADAPTER_STAGES, f"Unsupported adapter stage: {stage}")
         validate_command(spec, f"adapters.{stage}", adapter=True)

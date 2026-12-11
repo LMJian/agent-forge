@@ -8,7 +8,7 @@ import uuid
 from . import git as vcs
 from .engine import current, human_gate, stage_order
 from .hosts import resolve
-from .model import CAPABILITY_STAGES, REPORT_SCHEMA, require
+from .model import CAPABILITY_STAGES, REPORT_SCHEMA, HarnessError, require, strings
 from .storage import atomic_json, file_lock, inside, read_json
 
 
@@ -17,11 +17,91 @@ def command(workflow, *args) -> list[str]:
             "--repo", str(workflow.root), "--task", workflow.task, *args]
 
 
-def packet(workflow, state: dict) -> dict:
+def packet(workflow, state: dict, summary: dict | None = None, *, with_context=True) -> dict:
+    summary = workflow.summary(state) if summary is None else summary
+    result = work_packet(workflow, state, summary, with_context=with_context)
+    stage, action = result["stage"], result["action"]
+    stale = {issue["stage"] for issue in summary["stale"]}
+    blockers = list(summary["stale"])
+    if action["kind"] in {"approval", "diagnose"}:
+        blocked_stage = action.get("stage") or stage
+        reason = state["stages"][blocked_stage].get("reason") or ("Approval is pending" if action["kind"] == "approval"
+                                                                else "The current stage failed")
+        blockers.append({"stage": blocked_stage, "reason": reason})
+    if action["kind"] == "inspect_execution":
+        blockers.extend({"stage": run["stage"], "reason": f"{run['name']} is {run['status']}", "receipt": run["id"]}
+                        for run in action["runs"][:5])
+    current_runs = ([r for r in state["runs"] if r["stage"] == stage and r["epoch"] == state["stages"][stage]["epoch"]]
+                    if stage else [])
+    latest_runs = {}
+    for run in reversed(current_runs):
+        latest_runs.setdefault((run["kind"], run["name"], run.get("module")), run)
+    failures = [r for r in reversed(state["runs"]) if r["status"] in {"failed", "unresolved"}][:5]
+    if not blockers:
+        failed = [run for run in latest_runs.values() if run["status"] == "failed"
+                  and (run["kind"] != "check" or run["name"] in state["config"]["stage_checks"].get(
+                      "review" if run.get("module") else stage, []))]
+        blockers.extend({"stage": stage, "reason": run.get("error") or f"{run['name']} failed", "receipt": run["id"]}
+                        for run in failed[:5])
+    evidence = []
+    upstream_stale = "configuration" in stale or state["aborted"]
+    for name in stage_order(state):
+        item = state["stages"][name]
+        upstream_stale = upstream_stale or name in stale
+        if item.get("report"):
+            status = "historical" if upstream_stale else "pending_approval" if item["status"] == "waiting_human" else "current"
+            evidence.append({"stage": name, "report": item["report"], "status": status})
+    latest_checks = {name: run for (kind, name, module), run in latest_runs.items() if kind == "check" and module is None}
+    latest_analysis = [r for r in latest_checks.values() if "analysis" in r]
+    names = state["config"]["stage_checks"].get(stage, [])
+    invalid_checks = {}
+    for name, run in latest_checks.items():
+        if run["status"] == "passed" and (name in names or "analysis" in run):
+            try:
+                workflow.check_receipt(state, run, stage, result["fingerprint"])
+            except (HarnessError, OSError) as error:
+                invalid_checks[name] = {"stage": stage, "reason": str(error)[:500], "receipt": run["id"]}
+    next_command = action.get("command") or action.get("completion")
+    if action["kind"] == "repair_evidence" and next_command is None:
+        next_command = (command(workflow, "sync-config", "--reason", "<intentional change>") if "configuration" in stale
+                        else command(workflow, "reopen", blockers[0]["stage"], "--reason", "<verified cause>"))
+    elif action["kind"] == "inspect_execution":
+        from .runner import needs_reconciliation
+        interrupted = next((run for run in action["runs"] if needs_reconciliation(run)), None)
+        next_command = (command(workflow, "reconcile-run", interrupted["id"], "--reason", "<observed outcome>")
+                        if interrupted else command(workflow, "status"))
+    elif action["kind"] in {"implement_task", "submit_module"} and blockers:
+        next_command = command(workflow, "verify-plan", "--module", result["module"])
+    elif stage in {"review", "integration"} and action["kind"] in {"execute_skill", "diagnose"}:
+        invalid_required = [invalid_checks[name] for name in names if name in invalid_checks]
+        if blockers or not names:
+            next_command = command(workflow, "verify-plan")
+        elif invalid_required:
+            next_command = command(workflow, "verify", "--fresh")
+        elif any(latest_checks.get(name, {}).get("status") != "passed" for name in names):
+            next_command = command(workflow, "verify")
+        blockers.extend(invalid_required[:5])
+    elif action["kind"] != "finished" and next_command is None:
+        next_command = command(workflow, "context")
+    result["diagnostics"] = {
+        "stage": stage, "blockers": blockers, "evidence": evidence, "next_command": next_command,
+        "recent_failures": [{"name": r["name"], "stage": r["stage"], "receipt": r["id"],
+                             "error": (r.get("error") or "")[:280], "stderr": r.get("stderr")}
+                            for r in failures],
+        "static_checks": [{"name": r["name"], "receipt": r["id"], "status": r["status"],
+                           "current": (r["status"] == "passed" and r["name"] not in invalid_checks
+                                       and "configuration" not in stale and not state["aborted"]),
+                           "scope": r.get("scope"),
+                           "coverage": r["analysis"]["coverage"], "findings": r["analysis"]["findings"][:10],
+                           "findings_count": len(r["analysis"]["findings"])} for r in latest_analysis],
+    }
+    return result
+
+
+def work_packet(workflow, state: dict, summary: dict, *, with_context: bool) -> dict:
     from .cli import skill_for
     from .context import references
     stage = current(state)
-    summary = workflow.summary(state)
     result = {"task": workflow.task, "goal": state["goal"], "repository": str(workflow.root),
               "head": vcs.head(workflow.root), "fingerprint": vcs.fingerprint(workflow.root),
               "initial_dirty": state["initial_dirty"], "assistance": state["workflow"]["assistance"],
@@ -35,19 +115,23 @@ def packet(workflow, state: dict) -> dict:
     if state["aborted"]:
         result["action"] = {"kind": "finished"}
         return result
-    if summary["stale"]:
-        result["action"] = {"kind": "repair_evidence", "problems": summary["stale"]}
-        return result
-    if not stage:
-        result["action"] = {"kind": "finished"}
-        return result
     unresolved = [r for r in state["runs"] if r["status"] in {"running", "unresolved"}]
     if unresolved:
         result["action"] = {"kind": "inspect_execution", "runs": unresolved}
         return result
+    if summary["stale"]:
+        result["action"] = {"kind": "repair_evidence", "problems": summary["stale"]}
+        if (stage in {"review", "integration"} and all(p["stage"] in {"review", "integration"} for p in summary["stale"])
+                and not workflow.stale(state, recover_checks=True)):
+            result["action"]["command"] = command(workflow, "verify", "--fresh")
+        return result
+    if not stage:
+        result["action"] = {"kind": "finished"}
+        return result
     # Recovery must remain available even when an upstream report is missing.
     # Read references only after stale evidence and in-flight work are handled.
-    result["inputs"] = references(workflow, state)
+    if with_context:
+        result["inputs"] = references(workflow, state)
     if state["stages"][stage]["status"] in {"waiting_human", "failed"}:
         result["action"] = {"kind": "approval" if state["stages"][stage]["status"] == "waiting_human" else "diagnose",
                             "stage": stage, "details": state["stages"][stage]}
@@ -64,7 +148,7 @@ def packet(workflow, state: dict) -> dict:
             "commit_before_verification": True, "dirty": not vcs.clean(workflow.root),
             "instruction": "Inspect and fix the diff, then commit only the intended changes before final verification and the review report. A later commit invalidates that evidence."}
     for slot, mapped in CAPABILITY_STAGES.items():
-        if mapped == stage:
+        if mapped == stage and with_context:
             from .capabilities import selection
             result["professional_method"] = {"slot": slot, **selection(workflow, state, slot)}
     if stage == "implement":
@@ -83,7 +167,8 @@ def packet(workflow, state: dict) -> dict:
         done = {c["task"] for c in module.get("checkpoints", [])}
         remaining = [t for t in tasks if t["id"] not in done]
         result["module"] = mid
-        result["inputs"] = references(workflow, state, module=mid)
+        if with_context:
+            result["inputs"] = references(workflow, state, module=mid)
         result["worktree"] = module.get("worktree")
         result["acceptance"] = module["acceptance"]
         result["tasks"] = remaining[:1] if result["assistance"] == "guided" else remaining
@@ -163,6 +248,13 @@ def submit(workflow, source: str) -> dict:
             # newest candidate for each command; core validation still rejects failures.
             latest_checks = {r["name"]: r["id"] for r in eligible if r["kind"] == "check"}
             report["checks"] = list(latest_checks.values())
+        if stage == "review":
+            from .review_findings import merge_report
+            ids = strings(report["checks"], "report.checks", empty=True)
+            report["findings"], analysis = merge_report(workflow, state, report, [r for r in eligible if r["kind"] == "check" and r["id"] in ids])
+            details = report.setdefault("details", {})
+            require(isinstance(details, dict), "report.details must be an object")
+            details["review_analysis"] = analysis
         adapters = [r for r in eligible if r["kind"] == "adapter"]
         if adapters and "adapter_run" not in report:
             report["adapter_run"] = adapters[-1]["id"]
@@ -192,3 +284,11 @@ def handoff(workflow, output: str) -> dict:
         require(not target.exists(), "Choose a new handoff output path")
         atomic_json(target, data)
     return {"output": str(target), "instruction": "This exports Harness project evidence, not the Codex chat. Resume or move the chat with Codex's native tools; run next in the owning checkout to revalidate."}
+
+
+def inspect(workflow) -> dict:
+    with file_lock(workflow.lock_path):
+        state = workflow.load(active=False, config_check=False)
+        summary = workflow.summary(state)
+        data = packet(workflow, state, summary, with_context=False)
+        return {**summary, "diagnostics": data["diagnostics"], "action": data["action"]}

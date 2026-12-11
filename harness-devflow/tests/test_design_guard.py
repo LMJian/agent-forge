@@ -73,6 +73,44 @@ class DesignGuardTests(unittest.TestCase):
         self.assertEqual(self.scan()["changes"], [])
         design_guard.enforce(self.flow, self.flow.load())
 
+    def test_existing_go_field_type_and_tag_change_require_approval(self):
+        for replacement in ('ID int `json:"id"`', 'ID string `json:"job_id"`'):
+            with self.subTest(replacement=replacement):
+                self.write("service.go", GO.replace('ID string `json:"id"`', replacement))
+                result = self.scan()
+                self.assertFalse(result["errors"])
+                self.assertEqual([(c["kind"], c["symbol"]) for c in result["changes"]],
+                                 [("schema", "Record.ID")])
+                with self.assertRaisesRegex(HarnessError, "Unapproved design drift"):
+                    design_guard.enforce(self.flow, self.flow.load())
+
+        self.write("service.go", GO.replace('ID string `json:"id"`', 'ID   string    `json:"id"`'))
+        self.assertEqual(self.scan()["changes"], [])
+
+    def test_contract_file_limit_counts_declared_contracts_only(self):
+        docs = {f"docs/{index}.md": "ordinary documentation\n" for index in range(501)}
+        proposal = self.artifact("docs-proposal.json", {"files": docs})
+        scan = design_guard.scan(self.flow, self.flow.load(), proposal)
+        self.assertFalse(scan["changes"])
+        self.assertEqual(len(scan["coverage"]["not_analyzed"]), 501)
+        for name, contents in docs.items():
+            self.write(name, contents)
+        scan = self.scan()
+        self.assertFalse(scan["changes"])
+        self.assertEqual(len(scan["coverage"]["not_analyzed"]), 501)
+        self.write("schema.thrift", "struct Item { 1: i64 id }\n")
+        self.assertEqual([c["path"] for c in self.scan()["changes"]], ["schema.thrift"])
+
+        state = self.flow.load()
+        state["config"]["contract_paths"] = {"interface": ["docs/*.md"]}
+        with self.assertRaisesRegex(HarnessError, "500.*contract"):
+            design_guard.scan(self.flow, state)
+        for index in range(501, 1001):
+            self.write(f"docs/{index}.md", "ordinary documentation\n")
+        coverage = self.scan()["coverage"]
+        self.assertEqual(len(coverage["not_analyzed"]), 1000)
+        self.assertEqual(coverage["not_analyzed_omitted"], 1)
+
     def test_multiple_go_init_functions_keep_distinct_contracts_and_review_hints(self):
         source = GO + '\nfunc init() { db.Set("a", "value") }\nfunc init() { db.Set("b", "value") }\n'
         self.write("service.go", source); self.commit(); self.flow.abort("Pin multiple-init baseline")
@@ -257,10 +295,14 @@ func permit(auth *Auth) bool { return auth.Allowed() }
                     design_guard.enforce(self.flow, self.flow.load())
 
     def test_parse_failure_and_missing_tool_are_not_success(self):
-        self.write("service.go", "package demo\nfunc invalid(")
-        self.assertTrue(self.scan()["errors"])
+        invalid = self.write("broken.go", "package demo\nfunc invalid(")
+        self.write("service.go", GO.replace('ID string `json:"id"`', 'ID string `json:"job_id"`'))
+        scan = self.scan()
+        self.assertEqual([e["path"] for e in scan["errors"]], ["broken.go"])
+        self.assertEqual([(c["path"], c["symbol"]) for c in scan["changes"]], [("service.go", "Record.ID")])
         with self.assertRaisesRegex(HarnessError, "coverage is unknown"):
             design_guard.enforce(self.flow, self.flow.load())
+        invalid.unlink()
         self.write("service.go", GO.replace('"v1:"', '"v2:"'))
         with patch.object(design_guard, "_parse_go", side_effect=HarnessError("local Go unavailable")):
             self.assertTrue(self.scan()["errors"])

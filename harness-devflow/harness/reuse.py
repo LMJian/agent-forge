@@ -12,11 +12,11 @@ import uuid
 from . import git as vcs
 from .engine import current
 from .hosts import resolve
-from .model import digest, require, now
+from .model import HarnessError, digest, require, now
 from .storage import file_lock, inside, verify_snapshots
 
 
-def inputs(workflow, state: dict, spec: dict, cwd: Path) -> dict | None:
+def inputs(workflow, state: dict, spec: dict, cwd: Path, *, scope=None) -> dict | None:
     policy = spec.get("reuse")
     if policy is None:
         return None
@@ -34,11 +34,15 @@ def inputs(workflow, state: dict, spec: dict, cwd: Path) -> dict | None:
     # Hash environment values; never persist secrets themselves. Harness-generated
     # variables are excluded only under the explicitly declared deterministic policy.
     environment = {k: v for k, v in os.environ.items() if not k.startswith("HARNESS_")}
-    return {"version": 1, "content": vcs.content_fingerprint(cwd), "cwd": str(cwd),
+    result = {"version": 1, "content": vcs.content_fingerprint(cwd), "cwd": str(cwd),
             "executable": str(Path(resolved).resolve()),
             "executable_sha256": hashlib.sha256(Path(resolved).read_bytes()).hexdigest(),
             "platform": platform.platform(), "environment": digest(environment),
             "context_files": files, "command": digest(spec), "config": state["execution_hash"]}
+    if "scope" in spec:
+        from .check_scope import select
+        result["scope"] = scope if scope is not None else select(cwd, state["base_sha"], spec["scope"])
+    return result
 
 
 def validate_source(workflow, state, name, source_id, module=None, *, inputs_cache=None):
@@ -89,20 +93,39 @@ def reuse(workflow, name: str, source_id: str, module=None) -> dict:
         return receipt
 
 
-def validate_receipt(workflow, state, receipt, *, inputs_cache=None):
+def validate_receipt(workflow, state, receipt, *, inputs_cache=None, finalized=False, retry_stage=None):
     """Apply the same freshness rules at checkpoints, completion and delivery."""
     spec = state["config"]["checks"][receipt["name"]]
     if "budget" in spec:
         require(receipt.get("budget", {}).get("status") == "passed", "Check lacks successful engineering budget evidence")
         verify_snapshots(Path(receipt["cwd"]), receipt["budget_inputs"])
     cross_stage = bool(receipt.get("reuse_inputs")) and spec.get("reuse", {}).get("across_stages", False)
-    require(not any(r["kind"] == "check" and r["name"] == receipt["name"] and
-                    r["cwd"] == receipt["cwd"] and r["status"] == "failed" and
-                    (cross_stage or (r["stage"] == receipt["stage"] and r.get("module") == receipt.get("module")))
-                    for r in state["runs"][state["runs"].index(receipt) + 1:]),
-            "A newer failed check supersedes this result; execute a fresh check")
+    later = [r for r in state["runs"][state["runs"].index(receipt) + 1:]
+             if r["kind"] == "check" and r["name"] == receipt["name"] and r["cwd"] == receipt["cwd"]]
+    same_scope = (receipt["stage"], receipt.get("module"))
+    recovery = {}
+    retry_failures = set()
+    for run in reversed(later):
+        scope = (run["stage"], run.get("module"))
+        if finalized and cross_stage and scope != same_scope and run["status"] == "passed" and not run.get("reused_from"):
+            keys = ("reuse_inputs", "fingerprint", "config_hash", "budget_inputs")
+            if all(run.get(key) == receipt.get(key) for key in keys):
+                recovery.setdefault(scope, run)
+        if run["status"] != "failed" or not (cross_stage or scope == same_scope):
+            continue
+        if scope in recovery:
+            verify_snapshots(workflow.root, recovery[scope]["evidence"])
+            continue
+        if finalized and scope != same_scope and scope == (retry_stage, None):
+            retry_failures.add(run["id"])
+            continue
+        raise HarnessError("A newer failed check supersedes this result; execute a fresh check")
     if not receipt.get("reuse_inputs"):
-        return
+        if "scope" in spec:
+            from .check_scope import select
+            require(receipt.get("scope") == select(Path(receipt["cwd"]), state["base_sha"], spec["scope"]),
+                    "Check scope changed after execution")
+        return retry_failures
     require(spec.get("reuse"), "Check reuse policy changed; execute a fresh check")
     age = (datetime.now(timezone.utc) - datetime.fromisoformat(receipt["finished_at"])).total_seconds()
     require(0 <= age <= min(spec["reuse"]["max_age_seconds"], state["config"]["review_max_age_seconds"]),
@@ -117,3 +140,4 @@ def validate_receipt(workflow, state, receipt, *, inputs_cache=None):
             inputs_cache[key] = inputs(workflow, state, spec, Path(receipt["cwd"]))
         current_inputs = inputs_cache[key]
     require(current_inputs == receipt["reuse_inputs"], "Check inputs or environment changed after execution")
+    return retry_failures

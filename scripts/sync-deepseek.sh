@@ -36,49 +36,93 @@ case "$CODEX_HOME_DIR" in
   *) echo "CODEX_HOME 必须是绝对路径：${CODEX_HOME_DIR}" >&2; exit 2 ;;
 esac
 
-STAMP="$(date +%Y%m%d-%H%M%S)"
+BACKUP_DIR=""
 DRIFT=0
 CHANGED=()
 
-# 比较两个目录或文件；不同则返回 1。
+# 比较两个目录或文件，保留 diff/cmp 的错误状态。
 same_tree() {
   if [[ -f "$1" && -f "$2" ]]; then
     cmp -s "$1" "$2"
     return
   fi
-  diff -rq "$1" "$2" >/dev/null 2>&1
+  diff -rq "$1" "$2" >/dev/null
 }
 
-# 同步一个目录或文件：先备份现有副本，再整体替换。
+install_entry() (
+  local source="$1" target="$2" backup="$3" parent staging
+  parent="$(dirname "$target")"
+  mkdir -p "$parent"
+  staging="$(mktemp -d "$parent/.agent-forge-sync.XXXXXX")"
+
+  cleanup() {
+    local status=$?
+    if (( status )) && [[ -e "$staging/original" || -L "$staging/original" ]]; then
+      if [[ -e "$target" || -L "$target" ]] || ! mv "$staging/original" "$target"; then
+        echo "无法恢复 ${target}，原件位于 ${staging}/original" >&2
+        return "$status"
+      fi
+    fi
+    rm -rf "$staging"
+  }
+
+  trap cleanup EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  cp -RP "$source" "$staging/replacement"
+  if [[ -n "$backup" ]]; then
+    mkdir -p "$(dirname "$backup")"
+    cp -RP "$target" "$backup"
+    mv "$target" "$staging/original"
+  fi
+  if [[ -e "$target" || -L "$target" ]]; then
+    echo "同步期间目标出现，请核对 ${target}" >&2
+    exit 2
+  fi
+  mv "$staging/replacement" "$target"
+)
+
 sync_entry() {
-  local source="$1" target="$2" label="$3"
-  if [[ ! -e "$target" ]]; then
+  local source="$1" target="$2" label="$3" status=0 differences backup
+  if [[ ! -e "$target" && ! -L "$target" ]]; then
     if (( CHECK )); then
       echo "[缺失] ${label} -> ${target}"
       DRIFT=1
       return
     fi
-    mkdir -p "$(dirname "$target")"
-    cp -R "$source" "$target"
+    install_entry "$source" "$target" ""
     echo "[新增] ${label} -> ${target}"
     CHANGED+=("$label")
     return
   fi
-  if same_tree "$source" "$target"; then
+  if (( CHECK )); then
+    differences="$(diff -rq "$source" "$target" | awk 'NR <= 20 { print "    " $0 }')" || status=$?
+  else
+    same_tree "$source" "$target" || status=$?
+  fi
+  if (( status == 0 )); then
     echo "[一致] ${label}"
     return
   fi
+  if (( status != 1 )); then
+    echo "比较失败：${label} -> ${target}（退出码 ${status}）" >&2
+    return "$status"
+  fi
   if (( CHECK )); then
     echo "[差异] ${label} -> ${target}"
-    diff -rq "$source" "$target" 2>/dev/null | sed 's/^/    /' | head -20
+    if [[ -n "$differences" ]]; then
+      printf '%s\n' "$differences"
+    fi
     DRIFT=1
     return
   fi
-  local backup="$BACKUP_ROOT/$STAMP/$label"
-  mkdir -p "$(dirname "$backup")"
-  cp -R "$target" "$backup"
-  rm -rf "$target"
-  cp -R "$source" "$target"
+  if [[ -z "$BACKUP_DIR" ]]; then
+    mkdir -p "$BACKUP_ROOT"
+    BACKUP_DIR="$(mktemp -d "$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S).XXXXXX")"
+  fi
+  backup="$BACKUP_DIR/$label"
+  install_entry "$source" "$target" "$backup"
   echo "[更新] ${label} -> ${target}（备份：${backup}）"
   CHANGED+=("$label")
 }

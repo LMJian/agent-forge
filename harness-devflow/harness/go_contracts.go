@@ -75,7 +75,14 @@ func main() {
 		var functions []reviewFunction
 		var extractionError string
 		initCount := 0
-		printNode := func(n ast.Node) string { var b bytes.Buffer; _ = printer.Fprint(&b, set, n); return b.String() }
+		printNode := func(n ast.Node) string {
+			var b bytes.Buffer
+			if err := printer.Fprint(&b, set, n); err != nil {
+				extractionError = fmt.Sprintf("Could not print Go contract node %T: %v", n, err)
+				return ""
+			}
+			return b.String()
+		}
 		add := func(kind, symbol, value string) { entries = append(entries, entry{kind, symbol, value}) }
 		for _, decl := range file.Decls {
 			switch d := decl.(type) {
@@ -92,11 +99,16 @@ func main() {
 								for _, name := range field.Names {
 									names = append(names, name.Name)
 								}
+								fieldType := printNode(field.Type)
+								value := fieldType
+								if field.Tag != nil {
+									value += " " + field.Tag.Value
+								}
 								if len(names) == 0 {
-									names = []string{fmt.Sprintf("embedded:%s", printNode(field.Type))}
+									names = []string{"embedded:" + fieldType}
 								}
 								for _, name := range names {
-									add("schema", s.Name.Name+"."+name, printNode(field))
+									add("schema", s.Name.Name+"."+name, value)
 								}
 							}
 						} else if _, ok := s.Type.(*ast.InterfaceType); ok {

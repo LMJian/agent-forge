@@ -1,8 +1,8 @@
 # Harness Devflow
 
-面向 **Codex** 的研发插件，运行时仅依赖 Python 3.10+ 和 Git。新任务默认使用
-`profile=codex`、`assistance=autonomous`、`target=local`、`isolation=checkout`。不再分发其他宿主的插件清单，
-不按模型能力拆分流程；已有项目的配置和任务记录继续保留。
+面向 **Codex** 和 **DeepSeek Harness** 的研发插件，基础运行时依赖 Python 3.10+ 和 Git。
+新任务默认使用 `profile=codex`、`assistance=autonomous`、`target=local`、`isolation=checkout`。
+两个宿主共用 Skills 与运行时，已有项目的配置和任务记录继续保留。
 
 Go 契约自动检查另需本地 Go 工具链，只使用标准库，不下载模块；工具缺失或解析失败会明确阻止
 相关检查通过，不会把未知结果当成“没有变更”。
@@ -49,6 +49,7 @@ Go 契约自动检查另需本地 Go 工具链，只使用标准库，不下载�
 - 决策包列出从用户入口到最终结果的 `journey`，每一步都有观察结果和证据边界；场景通过 `steps` 映射，`proof` 区分运行时与文件产物，`oracle` 说明独立预期来源。
 - 人工项必须解释为何不能自动执行，并归入操作批次。未获设备操作授权时保持待验证，不能删除那一步后宣称全部通过。
 - `verify-plan` 显示检查顺序、覆盖场景、可复用结果和历史耗时估算；`verify` 先执行 `critical`，再执行 `regression` 与 `packaging`，失败即停止。
+- 临界检查可按任务变更选择项目配置的目标。范围不明确时执行完整前置检查，最终回归仍由项目配置决定。静态工具可把 findings 和覆盖状态写入检查回执，审查时与语义发现一并汇总。
 - 同一命令覆盖的用例一次性写入，进度查询复用本次查询中同一检查记录的有效性校验；后续查询仍重新检查证据。
 - `test-progress` / `status` 提供通过、待执行、失败、阻塞、过期、明确取消、剩余人工项和批次数。
 - 单元测试和构建成功不能替代产品级验收；未执行/失败/过期项阻止完成。用户取消的用例记为排除，不算通过。
@@ -56,6 +57,7 @@ Go 契约自动检查另需本地 Go 工具链，只使用标准库，不下载�
 - 同一问题重复两次后，停止重复要求用户操作，保存输入并本地诊断；不能用又一个理想素材的成功宣称修复。
 
 字段与边界详见 [Codex 合同](references/codex-workflow.md) 和 [决策包示例](docs/codex-packet.example.json)。
+变更范围、结构化 findings、恢复诊断与发布凭证的配置见 [本地验证](references/local-verification.md)。
 程序能校验记录、输入一致性和覆盖，不能代替 Codex 判断实验是否有代表性、输出是否正确。
 有界面改动时，可在 `intake` 中约定 [UI 验收场景](references/ui-review.md)，并按项目或任务启用其中的 UI 审查示例。
 默认在当前分支开发；新建／切换开发分支或另开 worktree 必须先有明确用户请求或同意。

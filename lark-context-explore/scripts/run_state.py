@@ -15,7 +15,7 @@ import uuid
 
 from check_artifacts import active_seconds, budget_status, stamp
 from record_validation import context_key, digest, local_path
-from workflow import apply_updates, operation, probe_allowed, probe_key, write_kind
+from workflow import apply_updates, operation, probe_allowed, probe_key, require_publish_target, write_kind
 
 
 def now():
@@ -120,10 +120,14 @@ def prepare(root, run, request, probe=False):
             option, expected = ("--content", "@" + artifact["path"]) if kind == "document" else ("--path", artifact["path"])
             if option not in argv or argv[argv.index(option) + 1:][:1] != [expected] or digest(local_path(root, artifact["path"])) != item["content_sha256"]:
                 raise ValueError("write argv/file does not match bound input artifact")
+        if kind == "publish":
+            require_publish_target(root, run, argv)
         if any(c.get("operation_request_tag") == attempts[-1]["request_tag"] for c in run["calls"]):
             raise ValueError("write already reserved; record/reconcile its result instead of repeating")
         if not verified.get("verified"):
             verified = next((v for k, v in run["probes"].items() if k.startswith(key + ":") and v.get("verified")), {})
+    if phase == "delivery" and argv[1:3] == ["apps", "+release-get"] and run["operations"]["publish"]:
+        require_publish_target(root, run, argv)
     if not probe and not verified.get("verified"):
         raise ValueError("new/unverified execution context or domain: reserve one probe first")
     qids = request.get("question_ids", [])
