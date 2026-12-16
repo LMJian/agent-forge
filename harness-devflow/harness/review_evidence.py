@@ -3,9 +3,8 @@
 Checks completeness, source/test boundaries and real current check receipts. This
 does not infer arbitrary business semantics or certify that a test oracle is right.
 """
-from pathlib import Path
-
 from .model import nonempty, require
+from .review_scope import test_path
 from .storage import inside
 
 
@@ -28,7 +27,7 @@ def anchor(workflow, value, label, *, production=False, files=None):
     nonempty(value.get("symbol"), f"{label}.symbol")
     name = path.relative_to(workflow.root).as_posix()
     if production:
-        require(not path.name.endswith("_test.go") and "tests" not in Path(name).parts and not path.name.startswith("test_"),
+        require(not test_path(name),
                 f"{label}: a mock/test is not production dependency evidence")
         if name.startswith(".harness/"):
             origin = value.get("origin", {})

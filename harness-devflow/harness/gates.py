@@ -42,7 +42,9 @@ def check_push(root: Path, lines: str) -> dict:
         if set(local_sha) == {"0"}:
             continue  # Deletion has no new code to verify.
         require(remote_ref.startswith("refs/heads/"), "This gate supports branch pushes only; release tags need a separate policy")
-        require(local_ref == f"refs/heads/{branch}" and local_sha == sha,
+        branch_ref = f"refs/heads/{branch}"
+        pinned = local_ref == sha and remote_ref == branch_ref
+        require(branch and (local_ref == branch_ref or pinned) and local_sha == sha,
                 "Push the reviewed current branch at HEAD; switch checkout to review another ref")
         matching = [s for s in candidates if s["stages"]["review"].get("head") == sha and
                     s["stages"]["review"]["status"] == "done"]

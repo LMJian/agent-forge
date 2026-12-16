@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ADAPTER = Path(__file__).resolve().parents[1] / "adapters/git_push.py"
@@ -13,6 +14,9 @@ ADAPTER = Path(__file__).resolve().parents[1] / "adapters/git_push.py"
 
 class PushDestinationTests(unittest.TestCase):
     def setUp(self):
+        config = patch.dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        config.start()
+        self.addCleanup(config.stop)
         self.temp = tempfile.TemporaryDirectory(prefix="push-destinations-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -50,6 +54,21 @@ class PushDestinationTests(unittest.TestCase):
 
     def assert_head(self, path, head):
         self.assertEqual(self.git("rev-parse", "refs/heads/feature/push", cwd=path), head)
+
+    def test_branch_advanced_after_review_does_not_change_remote(self):
+        self.git("commit", "--allow-empty", "-m", "Unreviewed")
+        result = self.push()
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_head(self.fetch, self.old)
+
+    def test_push_ignores_automatic_tags_and_sets_branch_upstream(self):
+        self.git("config", "push.followTags", "true")
+        self.git("config", "remote.fixture.fetch", "+refs/heads/*:refs/remotes/custom/*")
+        self.git("tag", "-a", "unrelated", "-m", "Local tag")
+        result = self.push()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.git("tag", cwd=self.fetch), "")
+        self.assertEqual(self.git("rev-parse", "--symbolic-full-name", "@{u}"), "refs/remotes/custom/feature/push")
 
     def test_separate_push_url_is_verified_instead_of_fetch_url(self):
         destination = self.bare("push.git")

@@ -31,6 +31,7 @@ def context_key(context):
 
 def validate_details(run, evidence):
     from check_artifacts import stamp
+    from workflow import option_matches, read_allowed, write_kind
     errors = []
 
     def need(ok, message):
@@ -100,7 +101,18 @@ def validate_details(run, evidence):
         need(bool(cid) and cid not in ids, "missing/duplicate call ID")
         ids.add(cid)
         argv = c.get("argv")
-        need(isinstance(argv, list) and len(argv) > 0 and all(isinstance(a, str) for a in argv), "call needs full argv array")
+        if not isinstance(argv, list) or not argv or not all(isinstance(a, str) and a for a in argv):
+            errors.append("call needs full argv array")
+            continue
+        need(Path(argv[0]).name == "lark-cli" and option_matches(argv, "--as", "user"), "call must use --as user")
+        kind = write_kind(argv)
+        if kind:
+            attempts = run["operations"][kind]
+            need(not c.get("is_probe") and c.get("phase") == "delivery" and
+                 any(c.get("operation_request_tag") == a.get("request_tag") for a in attempts),
+                 "write requires a bound delivery operation")
+        else:
+            need(read_allowed(argv, probe=c.get("is_probe")), "unsupported read or unbounded probe")
         ctx = c.get("execution_context", {})
         need(all(isinstance(ctx.get(k), str) and ctx[k] for k in ("runner", "sandbox", "identity")), "call execution context incomplete")
         need(ctx.get("identity") == "user", "call must retain user identity")
@@ -113,8 +125,7 @@ def validate_details(run, evidence):
             probe = calls.get(c.get("probe_call_id"), {})
             need(probe.get("is_probe") and not probe.get("is_discovery") and probe.get("outcome") == "success" and
                  probe.get("context_key") == c.get("context_key"), "call needs successful probe in same execution context")
-            from workflow import write_kind
-            if c.get("probe_scope") and not write_kind(c.get("argv", [])):
+            if c.get("probe_scope") and not kind:
                 need(probe.get("argv", [])[1:2] == c.get("argv", [])[1:2], "read requires a probe in the same domain")
             if time_ok(probe.get("finished_at")) and time_ok(c.get("started_at")):
                 need(stamp(c["started_at"]) >= stamp(probe["finished_at"]), "call began before probe completed")

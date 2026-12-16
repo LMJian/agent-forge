@@ -98,9 +98,14 @@ class ExistingChangesTests(RepoCase):
         self.start_review("pushed")
         self.check()
         self.assertEqual(self.finish_review()["current_stage"], "push")
+        gates.install(self.root, Path(__file__).resolve().parents[1])
         self.cli("next")
         denied = self.cli("run-adapter", "push", expected=2)
         self.assertIn("authorization", str(denied))
+        with patch.dict(os.environ, {"PATH": os.environ["PATH"] + os.pathsep + str(self.root)}):
+            refused = self.cli("run-adapter", "push", "--authorization", "Push fixture", expected=2)
+            self.assertIn("environment", str(refused))
+        self.assertEqual(self.git("ls-remote", "fixture"), "")
         receipt = self.cli("run-adapter", "push", "--authorization", "Push this fixture to its temporary bare remote")
         self.assertEqual(receipt["status"], "passed", receipt)
         self.assertEqual(receipt["response"]["remote_head"], vcs.head(self.root))
@@ -188,7 +193,7 @@ class ExistingChangesTests(RepoCase):
         self.assertNotEqual(vcs.content_fingerprint(self.root), before)
 
     def test_code_fingerprint_detects_edits_to_untracked_whitespace_names(self):
-        for name in (" leading.txt", "\tleading.txt", "\nleading.txt"):
+        for name in (" leading.txt", "\tleading.txt", "\nleading.txt", "\rleading.txt"):
             with self.subTest(name=name):
                 path = self.write(name, "original bytes\n")
                 before = vcs.fingerprint(self.root)

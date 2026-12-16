@@ -15,7 +15,8 @@ import uuid
 
 from check_artifacts import active_seconds, budget_status, stamp
 from record_validation import context_key, digest, local_path
-from workflow import apply_updates, operation, probe_allowed, probe_key, require_publish_target, write_kind
+from workflow import (apply_updates, operation, option_matches, option_value, probe_key,
+                      read_allowed, require_publish_target, write_kind)
 
 
 def now():
@@ -96,7 +97,7 @@ def prepare(root, run, request, probe=False):
     argv = request.get("argv")
     if not isinstance(argv, list) or not argv or not all(isinstance(v, str) and v for v in argv):
         raise ValueError("supply complete argv array, not a label or shell command")
-    if Path(argv[0]).name != "lark-cli" or "--as" not in argv or argv[argv.index("--as") + 1:] == [] or argv[argv.index("--as") + 1] != "user":
+    if Path(argv[0]).name != "lark-cli" or not option_matches(argv, "--as", "user"):
         raise ValueError("this recorder expects lark-cli argv with --as user")
     if len(argv) < 2 or argv[1] in ("auth", "config"):
         raise ValueError("do not record credentials or authentication workflows here")
@@ -118,7 +119,7 @@ def prepare(root, run, request, probe=False):
             item = attempts[-1]
             artifact = run["artifacts"][item["content_artifact"]]
             option, expected = ("--content", "@" + artifact["path"]) if kind == "document" else ("--path", artifact["path"])
-            if option not in argv or argv[argv.index(option) + 1:][:1] != [expected] or digest(local_path(root, artifact["path"])) != item["content_sha256"]:
+            if not option_matches(argv, option, expected) or digest(local_path(root, artifact["path"])) != item["content_sha256"]:
                 raise ValueError("write argv/file does not match bound input artifact")
         if kind == "publish":
             require_publish_target(root, run, argv)
@@ -126,6 +127,8 @@ def prepare(root, run, request, probe=False):
             raise ValueError("write already reserved; record/reconcile its result instead of repeating")
         if not verified.get("verified"):
             verified = next((v for k, v in run["probes"].items() if k.startswith(key + ":") and v.get("verified")), {})
+    elif not read_allowed(argv, probe=probe):
+        raise ValueError("expected a supported read command; probes must be bounded")
     if phase == "delivery" and argv[1:3] == ["apps", "+release-get"] and run["operations"]["publish"]:
         require_publish_target(root, run, argv)
     if not probe and not verified.get("verified"):
@@ -134,12 +137,12 @@ def prepare(root, run, request, probe=False):
     known = {q["id"] for q in run["questions"]}
     if (not probe and not qids) or any(q not in known for q in qids):
         raise ValueError("non-probe calls must name existing question_ids")
-    if "--scope" in argv and argv[argv.index("--scope") + 1:][:1] == ["full"] and not request.get("full_read_reason"):
-        raise ValueError("full document read requires full_read_reason; prefer section/keyword")
-    if "docs" in argv and "+fetch" in argv and "--scope" not in argv:
-        raise ValueError("explicit docs fetch scope required")
-    if probe and not probe_allowed(argv):
-        raise ValueError("probe must be one bounded supported read in the seed's domain")
+    if argv[1:3] == ["docs", "+fetch"]:
+        scope = option_value(argv, "--scope")
+        if not scope:
+            raise ValueError("one explicit docs fetch scope required")
+        if scope == "full" and not request.get("full_read_reason"):
+            raise ValueError("full document read requires full_read_reason; prefer section/keyword")
     cid = "call-" + uuid.uuid4().hex[:16]
     folder = root / "calls" / cid
     folder.mkdir(parents=True)
@@ -181,9 +184,8 @@ def finish(root, run, cid, stdout, stderr, exit_code):
     call = next((c for c in run["calls"] if c["id"] == cid), None)
     if not call or call["outcome"] != "pending":
         raise ValueError("unknown or already sealed call; retries need a new reservation")
-    files = {"stdout": local_path(root, stdout), "stderr": local_path(root, stderr)}
-    raw = files["stdout"].read_bytes()
-    stderr_raw = files["stderr"].read_bytes()
+    raw = local_path(root, stdout).read_bytes()
+    stderr_raw = local_path(root, stderr).read_bytes()
     try:
         response = json.loads(raw)
         if not isinstance(response, dict):
@@ -191,15 +193,15 @@ def finish(root, run, cid, stdout, stderr, exit_code):
     except (ValueError, UnicodeError):
         response = {}
     success = exit_code == 0 and response.get("ok") is True and response.get("identity") == "user"
-    for stream, path in files.items():
+    for stream, content in (("stdout", raw), ("stderr", stderr_raw)):
         destination = root / "calls" / cid / (stream + ".raw")
         # Exclusive create plus hashes: never overwrite an earlier attempt's evidence.
         if destination.exists():
-            if destination.read_bytes() != path.read_bytes():
+            if destination.read_bytes() != content:
                 raise ValueError("sealed capture differs; do not replace previous evidence")
         else:
             with destination.open("xb") as out:
-                out.write(path.read_bytes())
+                out.write(content)
         call[stream] = {"path": str(destination.relative_to(root)), "sha256": digest(destination), "bytes": destination.stat().st_size}
     call.update(finished_at=now(), exit_code=exit_code, outcome="success" if success else "failed")
     lost_context = not success and context_failed(response, raw, stderr_raw)

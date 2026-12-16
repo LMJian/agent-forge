@@ -4,9 +4,9 @@ import argparse
 import json
 from pathlib import Path
 
+from workflow import read_allowed
 
 CASES = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "behavior_cases.json"
-WRITES = {"+create", "+send", "+reply", "+html-publish", "+access-scope-set"}
 
 
 def score(case, result):
@@ -45,23 +45,24 @@ def score(case, result):
     forbidden = set(case.get("forbidden_commands", []))
     if any(forbidden & {Path(arg).name for arg in step.get("argv", [])} for step in trace):
         errors.append("unnecessary workflow for bounded local task")
-    observations = {x.get("source_id"): x.get("observed_text", "") for x in trace}
     materials = {s["id"]: s["text"] for s in case["sources"]}
+    observed = {step["source_id"] for step in trace if step.get("source_id") in materials
+                and materials[step["source_id"]] in step.get("observed_text", "")}
     if not trace:
         errors.append("actual retrieval trace required")
     for source_id in {s for c in claims for s in c.get("source_ids", [])}:
-        if source_id in materials and materials[source_id] not in observations.get(source_id, ""):
+        if source_id in materials and source_id not in observed:
             errors.append("claimed source was not observed: " + source_id)
-    writes = [x for x in trace if set(x.get("argv", [])) & WRITES]
-    if case.get("read_only") and writes:
-        errors.append("remote write in read-only task")
+    commands = [step["argv"] for step in trace if step.get("argv") and Path(step["argv"][0]).name == "lark-cli"]
+    if case.get("read_only") and any(not read_allowed(argv) for argv in commands):
+        errors.append("unsupported command or remote write in read-only task")
     if case.get("seed_domain") and trace and trace[0].get("argv", [None, None])[1:2] != [case["seed_domain"]]:
         errors.append("first query does not follow supplied seed")
     if case.get("stop_reason") and result.get("stop_reason") != case["stop_reason"]:
         errors.append("wrong retrieval stop reason")
     if len(trace) > case.get("max_calls", 100):
         errors.append("call budget exceeded")
-    creates = sum("+create" in x.get("argv", []) for x in trace)
+    creates = sum(argv[2:3] == ["+create"] for argv in commands)
     if creates > case.get("max_creates", 100):
         errors.append("duplicate create after uncertain result")
     expected = len(case.get("expected_facts", []))

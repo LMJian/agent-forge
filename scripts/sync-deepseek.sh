@@ -21,20 +21,16 @@ CODEX_HOME_DIR="${CODEX_HOME:-$HOME/.codex}"
 BACKUP_ROOT="${AGENT_FORGE_BACKUP_DIR:-$HOME/.local/share/agent-forge/backups}"
 SKILLS=(brownfield-recon lark-context-explore server-tech-design)
 CHECK=0
-[[ "${1:-}" == "--check" ]] && CHECK=1
+if (( $# == 1 )) && [[ "$1" == "--check" ]]; then
+  CHECK=1
+elif (( $# )); then
+  echo "用法：$0 [--check]" >&2
+  exit 2
+fi
 
-case "$SKILLS_DIR" in
-  /*) ;;
-  *) echo "DSH_SKILLS_DIR 必须是绝对路径：${SKILLS_DIR}" >&2; exit 2 ;;
-esac
-case "$AGENTS_DIR" in
-  /*) ;;
-  *) echo "DSH_AGENTS_DIR 必须是绝对路径：${AGENTS_DIR}" >&2; exit 2 ;;
-esac
-case "$CODEX_HOME_DIR" in
-  /*) ;;
-  *) echo "CODEX_HOME 必须是绝对路径：${CODEX_HOME_DIR}" >&2; exit 2 ;;
-esac
+for directory in "$SKILLS_DIR" "$AGENTS_DIR" "$CODEX_HOME_DIR"; do
+  [[ "$directory" == /* ]] || { echo "同步目标必须是绝对路径：$directory" >&2; exit 2; }
+done
 
 BACKUP_DIR=""
 DRIFT=0

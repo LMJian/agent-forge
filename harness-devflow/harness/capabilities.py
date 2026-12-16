@@ -8,7 +8,7 @@ import sys
 import uuid
 
 from . import git as vcs
-from .model import (BUNDLED_CAPABILITIES, CAPABILITY_STAGES, HarnessError, digest,
+from .model import (BUNDLED_CAPABILITIES, CAPABILITY_STAGES, digest,
                     nonempty, now, require, strings, REPORT_SCHEMA)
 from .storage import file_lock, inside, read_json, snapshots, verify_snapshots, atomic_json
 
@@ -78,7 +78,7 @@ def active_use(workflow, state: dict, slot: str) -> dict:
 
 
 def prepare(workflow, slot: str, reason: str) -> dict:
-    from .engine import current, stage_order
+    from .engine import current
     nonempty(reason, "reason (why this capability is needed)")
     with file_lock(workflow.lock_path):
         state = workflow.load()
@@ -107,7 +107,7 @@ def prepare(workflow, slot: str, reason: str) -> dict:
         prior = [item["report"] for item in context]
         inputs = list(dict.fromkeys(name for item in context for name in item["artifacts"]))
         source_evidence = snapshots(workflow.root, copied)
-        source_digest = digest([{ "path": str(Path(p).relative_to(directory / "source")), "sha256": e["sha256"]}
+        source_digest = digest([{"path": str(Path(p).relative_to(directory / "source")), "sha256": e["sha256"]}
                                 for p, e in zip(copied, source_evidence)])
         request = {"schema_version": 1, "capability_id": uid, "slot": slot, "stage": stage,
                    "operation": {"recon": "investigate", "design": "draft", "design_audit": "review", "review": "review_code"}[slot],
@@ -130,10 +130,11 @@ def prepare(workflow, slot: str, reason: str) -> dict:
             request["recon_input_snapshot"] = str(input_snapshot)
             request["constraints"].append("Declare collected and directly inspected dependency paths in details.evidence_paths; omitted scopes conservatively cover all inputs")
         atomic_json(request_path, request)
+        source_evidence.extend(snapshots(workflow.root, [str(request_path)]))
         use = {"id": uid, "slot": slot, "stage": stage, "epoch": item["epoch"], **selected,
                "reason": reason, "status": "prepared", "prepared_at": now(), "source_digest": source_digest,
                "skill_path": str(directory / "source" / "SKILL.md"), "request": str(request_path),
-               "output_directory": str(output), "source_evidence": snapshots(workflow.root, [*copied, str(request_path)]),
+               "output_directory": str(output), "source_evidence": source_evidence,
                "fingerprint": vcs.fingerprint(workflow.root), "head": request["head"], "history": []}
         if input_snapshot:
             use.update(recon_input_snapshot=str(input_snapshot), recon_scopes=[])

@@ -95,6 +95,11 @@ The core checks the response contract, not the external service itself. A custom
 implement honest observation, version pinning, timeout handling and reconciliation. Returning
 `pass` after merely scheduling a deployment is incorrect.
 
+The bundled Git adapter checks the current branch and HEAD before pushing the reviewed
+commit to the same branch name. It disables automatic tag following and verifies each
+push URL before setting the upstream. If verification fails, inspect every destination
+before retrying because a remote may already have accepted the commit.
+
 ## Implement a new adapter
 
 Use a small project-owned script. Read the request, use the project's authenticated API/CLI,

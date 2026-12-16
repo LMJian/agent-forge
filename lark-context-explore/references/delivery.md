@@ -22,7 +22,7 @@ kind 为 document/app/publish。start 保留唯一标签和 inflight；新应用
 {"kind":"document","action":"result","status":"succeeded","call_id":"真实创建调用ID","receipt":{"id":"真实document_id","url":"真实URL"}}
 ```
 
-ID/URL 必须出现在该次成功调用的原始 JSON 中。创建 app 的 receipt 只需 id；发布成功要 url，受理未完成记 submitted 并保留 release_id。只有 release_id 时先查询，不能声称已发布；后续 release-get 的成功回执更新原尝试。
+ID 和 URL 必须来自该次成功调用的原始 JSON。创建 app 的 receipt 只需 id。直接发布成功时用 `data.url`，仅受理时记 submitted 并保留 release_id。查询同一应用和版本的 `+release-get` 时，只有 `data.status=finished` 才能用 `data.online_url` 确认发布成功。查询失败时保留待确认状态，不能据此重新发布。
 
 超时记 unknown，保留旧 ID/输入指纹。对账找到唯一对象后，result 可带 reconciled=true、reason 与 checks，引用实际 token 的 docs +fetch、已定位应用的 access-scope-get 或已知 release 的 release-get 回执，更新原尝试而不重新 create。仍需做后续 verify。明确失败使用实际失败 call_id；只有可靠对账证明未应用、写明 reason 才可 confirmed_not_applied=true 并重试一次。空搜索不证明未写入；同一 inflight 写入不能再次预留。脚本不自动重试、不删除对象、不改变权限。
 

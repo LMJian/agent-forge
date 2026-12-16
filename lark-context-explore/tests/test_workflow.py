@@ -154,6 +154,8 @@ class WorkflowScenarios(LedgerFixture):
         self.run["operations"]["document"][-1]["status"] = "inflight"
         with self.assertRaisesRegex(ValueError, "bound input"):
             self.request(["docs", "+create", "--content", "@other.xml"], {}, phase="delivery")
+        with self.assertRaisesRegex(ValueError, "bound input"):
+            self.request(["docs", "+create", "--content", "@background.xml", "--content=@other.xml"], {}, phase="delivery")
 
     def test_same_inflight_write_cannot_be_reserved_twice(self):
         self.document_ready()
@@ -179,6 +181,9 @@ class WorkflowScenarios(LedgerFixture):
         self.document_ready()
         with self.assertRaisesRegex(ValueError, "another object"):
             self.verify_document(doc="other-doc")
+        with self.assertRaisesRegex(ValueError, "another object"):
+            self.verify_document(doc="fixture-doc-other")
+        self.verify_document(doc="https://example.invalid/docx/fixture-doc?from=test")
         with self.assertRaisesRegex(ValueError, "actual returned"):
             self.verify_document(text="Different contents")
 
@@ -193,6 +198,14 @@ class WorkflowScenarios(LedgerFixture):
         self.probe_with_helper()
         with self.assertRaisesRegex(ValueError, "authorized delivery"):
             self.request(["docs", "+create"], {}, phase="collection")
+
+    def test_probe_does_not_authorize_other_writes_or_ambiguous_options(self):
+        self.probe_with_helper()
+        for argv in (["docs", "+update"], ["docs", "+search", "--as=bot"],
+                     ["docs", "+fetch", "--scope", "outline", "--scope=full"]):
+            with self.subTest(argv=argv), self.assertRaises(ValueError):
+                self.request(argv, {})
+        self.assertEqual(len(self.run["calls"]), 1)
 
     def test_failed_write_receipt_must_belong_to_current_attempt(self):
         self.probe_with_helper()
@@ -224,7 +237,7 @@ class WorkflowScenarios(LedgerFixture):
         sealed.write_bytes(original)
         self.assertEqual(operation(self.root, self.run, result)["status"], "failed")
 
-    def test_publish_requires_visibility_from_actual_receipt(self):
+    def prepare_publish(self):
         self.probe_with_helper()
         self.run["delivery"].update(read_only=False, publish=True, html=True)
         self.report("<html>Fixture</html>", "index.html")
@@ -249,6 +262,20 @@ class WorkflowScenarios(LedgerFixture):
             operation(self.root, self.run, start_publish)
         visibility_call["argv"][4] = "app_fixture"
         operation(self.root, self.run, start_publish)
+
+    def test_publish_uses_the_returned_page_url(self):
+        self.prepare_publish()
+        cid = self.request(["apps", "+html-publish", "--app-id", "app_fixture", "--path", "index.html"],
+                           {"ok": True, "identity": "user", "data": {"url": "https://example.invalid/live",
+                            "admin_url": "https://example.invalid/manage"}}, phase="delivery")
+        result = {"kind": "publish", "action": "result", "status": "succeeded", "call_id": cid}
+        with self.assertRaisesRegex(ValueError, "data.url"):
+            operation(self.root, self.run, {**result, "receipt": {"url": "https://example.invalid/manage"}})
+        operation(self.root, self.run, {**result, "receipt": {"url": "https://example.invalid/live"}})
+        self.assertEqual([], delivery_checks(self.root, self.run))
+
+    def test_publish_requires_visibility_from_actual_receipt(self):
+        self.prepare_publish()
         for args in (["--app-id", "app_fixture_other"], ["--app-id=app_other"],
                      ["--app-id", "app_fixture", "--app-id=app_other"]):
             with self.subTest(args=args), self.assertRaisesRegex(ValueError, "verified app"):
@@ -256,6 +283,21 @@ class WorkflowScenarios(LedgerFixture):
         cid = self.request(["apps", "+html-publish", "--app-id", "app_fixture", "--path", "index.html"],
                            {"ok": True, "identity": "user", "data": {"release_id": "release_fixture"}}, phase="delivery")
         operation(self.root, self.run, {"kind": "publish", "action": "result", "status": "submitted", "call_id": cid, "receipt": {"release_id": "release_fixture"}})
+        query = ["apps", "+release-get", "--app-id", "app_fixture", "--release-id", "release_fixture"]
+        result = {"kind": "publish", "action": "result"}
+        lost = self.request(query, {"ok": False, "identity": "user"}, phase="delivery", code=1)
+        with self.assertRaisesRegex(ValueError, "successful native"):
+            operation(self.root, self.run, {**result, "status": "failed", "call_id": lost,
+                                           "confirmed_not_applied": True, "reason": "read failed"})
+        pending = self.request(query, {"ok": True, "identity": "user", "data": {
+            "status": "pending", "note": "finished", "online_url": "https://example.invalid/live"}}, phase="delivery")
+        with self.assertRaisesRegex(ValueError, "finished status"):
+            operation(self.root, self.run, {**result, "status": "succeeded", "call_id": pending,
+                                           "receipt": {"url": "https://example.invalid/live"}})
+        self.assertEqual(self.run["operations"]["publish"][-1]["status"], "submitted")
+        failure = self.request(query, {"ok": True, "identity": "user", "data": {"status": "failed"}}, phase="delivery")
+        failed = operation(self.root, copy.deepcopy(self.run), {**result, "status": "failed", "call_id": failure})
+        self.assertEqual(failed["status"], "failed")
         with self.assertRaisesRegex(ValueError, "verified app"):
             self.request(["apps", "+release-get", "--app-id", "app_other", "--release-id", "release_fixture"],
                          {}, phase="delivery")

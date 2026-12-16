@@ -55,15 +55,15 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
             spec = state["config"][config_key][name]
         if kind == "adapter":
             require(name == stage and module is None, "Adapters run only in their matching stage")
-            if spec["effect"] == "external":
-                from .design_guard import enforce
-                enforce(workflow, state)
             if stage == "push":
                 from .gates import gate
                 gate(workflow)
                 if state.get("mr"):
                     require(state["branch"] == state["mr"]["source"],
                             "The push adapter must be on the reviewed MR source branch")
+            elif spec["effect"] == "external":
+                from .design_guard import enforce
+                enforce(workflow, state)
             if spec["effect"] == "external":
                 nonempty(authorization, "authorization (quote the user's existing authorization)")
             if stage == "deploy":
@@ -131,7 +131,8 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
         state["runs"].append(receipt)
         request = {"schema_version": 1, "task": workflow.task, "goal": state["goal"],
                    "stage": stage, "repository": str(workflow.root), "branch": state["branch"],
-                   "head": vcs.head(cwd), "base_ref": state["base_ref"], "base_sha": state["base_sha"],
+                   "head": state["stages"]["review"]["head"] if stage == "push" else vcs.head(cwd),
+                   "base_ref": state["base_ref"], "base_sha": state["base_sha"],
                    "artifact_directory": str(workflow.directory / "artifacts"),
                    "idempotency_key": token,
                    "prior_results": [r.get("response") for r in state["runs"]
@@ -145,6 +146,9 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
     environment.update(HARNESS_REQUEST=str(directory / "request.json"),
                        HARNESS_TASK=workflow.task, HARNESS_STAGE=stage,
                        HARNESS_IDEMPOTENCY_KEY=token)
+    if stage == "push" and execution["command"] == "builtin":
+        from .reuse import PUSH_VARS
+        environment["HARNESS_PUSH_ENV"] = json.dumps({k: environment[k] for k in PUSH_VARS if k in environment})
     if kind == "check" and "budget" in spec:
         environment["HARNESS_METRICS_FILE"] = str(directory / "metrics.json")
     if kind == "check" and spec.get("findings"):

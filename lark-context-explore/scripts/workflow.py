@@ -3,11 +3,14 @@ import copy
 import json
 import uuid
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 from record_validation import digest, local_path
 
 
 DOMAINS = {"documents", "chats", "messages", "meetings", "prehistory", "decision_discussion"}
+WRITES = {"document": ["docs", "+create"], "app": ["apps", "+create"], "publish": ["apps", "+html-publish"]}
+READBACKS = {"document": ["docs", "+fetch"], "app": ["apps", "+access-scope-get"], "publish": ["apps", "+release-get"]}
 READS = {
     "docs": {"+search", "+fetch"},
     "im": {"+chat-search", "+messages-search", "+chat-messages-list", "+messages-mget",
@@ -23,8 +26,7 @@ READS = {
 
 
 def write_kind(argv):
-    return {("docs", "+create"): "document", ("apps", "+create"): "app",
-            ("apps", "+html-publish"): "publish"}.get(tuple(argv[1:3]))
+    return next((kind for kind, command in WRITES.items() if argv[1:3] == command), None)
 
 
 def timestamp():
@@ -35,16 +37,15 @@ def probe_key(context, argv):
     return context + ":" + argv[1]
 
 
-def probe_allowed(argv):
-    if len(argv) < 3 or "--page-all" in argv or "--transcript" in argv:
+def read_allowed(argv, *, probe=False):
+    if len(argv) < 3 or probe and any(a.split("=", 1)[0] in {"--page-all", "--transcript"} for a in argv):
         return False
     if argv[1:4] in (["drive", "file.comments", "list"], ["drive", "file.comment.replys", "list"]):
         return True
     if argv[2] not in READS.get(argv[1], set()):
         return False
-    if argv[1:3] == ["docs", "+fetch"]:
-        return "--scope" in argv and argv[argv.index("--scope") + 1:][:1] in (
-            ["outline"], ["section"], ["keyword"], ["range"])
+    if probe and argv[1:3] == ["docs", "+fetch"]:
+        return option_value(argv, "--scope") in ("outline", "section", "keyword", "range")
     return True
 
 
@@ -134,16 +135,20 @@ def apply_updates(run, evidence, data):
     return {key: len(data[key]) if isinstance(data[key], (list, dict)) else True for key in data}
 
 
-def option_matches(argv, option, expected):
+def option_value(argv, option):
     if "--" in argv:
         argv = argv[:argv.index("--")]
     values = [argv[index + 1] if index + 1 < len(argv) else None
               for index, arg in enumerate(argv) if arg == option]
     values.extend(arg.split("=", 1)[1] for arg in argv if arg.startswith(option + "="))
-    return bool(expected) and values == [expected]
+    return values[0] if len(values) == 1 else None
 
 
-def visibility_at(response, locator):
+def option_matches(argv, option, expected):
+    return bool(expected) and option_value(argv, option) == expected
+
+
+def response_value(response, locator):
     actual = response
     for part in locator.split("."):
         actual = actual.get(part) if isinstance(actual, dict) else None
@@ -158,7 +163,7 @@ def verified_app_id(root, run):
     app_id = app["receipt"]["id"]
     verification = app["verification"]
     _, response = successful_call(root, run, verification["call_id"], ["apps", "+access-scope-get"], app_id)
-    if visibility_at(response, verification.get("visibility_locator", "")) != run["delivery"].get("expected_visibility", "creator"):
+    if response_value(response, verification.get("visibility_locator", "")) != run["delivery"].get("expected_visibility", "creator"):
         raise ValueError("app visibility receipt does not match the authorized audience")
     return app_id
 
@@ -170,7 +175,7 @@ def require_publish_target(root, run, argv):
     return app_id
 
 
-def check_publish_call(root, run, item, call, release_id=None):
+def check_publish_call(root, run, item, call, release_id):
     app_id = require_publish_target(root, run, call["argv"])
     if call["argv"][1:3] == ["apps", "+release-get"]:
         if not option_matches(call["argv"], "--release-id", release_id):
@@ -195,14 +200,21 @@ def successful_call(root, run, cid, command, object_id=None):
     argv = call.get("argv", [])
     if call.get("outcome") != "success" or argv[1:1 + len(command)] != command:
         raise ValueError("operation needs matching successful native CLI call")
-    if object_id:
-        matches = (option_matches(argv, "--app-id", object_id) if command == ["apps", "+access-scope-get"]
-                   else any(object_id in arg for arg in argv[2:]))
-        if not matches:
-            raise ValueError("readback call targets another object")
     response = json.loads(checked_capture(root, call, "stdout").read_text())
     if response.get("ok") is not True or response.get("identity") != "user":
         raise ValueError("invalid raw operation receipt")
+    if object_id:
+        if command == ["docs", "+fetch"]:
+            target = option_value(argv, "--doc") or ""
+            url = urlsplit(target)
+            if url.scheme in ("http", "https") and url.netloc:
+                target = url.path.rstrip("/").rsplit("/", 1)[-1]
+            returned = response_value(response, "data.document.document_id")
+            matches = target == object_id and (returned is None or returned == object_id)
+        else:
+            matches = option_matches(argv, "--app-id", object_id)
+        if not matches:
+            raise ValueError("readback call targets another object")
     return call, response
 
 
@@ -214,6 +226,25 @@ def values(value):
     return [str(value)]
 
 
+def check_receipt(kind, command, status, receipt, response):
+    observed = set(values(response.get("data")))
+    if not receipt or not all(str(v) in observed for v in receipt.values()):
+        raise ValueError("IDs/URLs must come from this call's raw receipt")
+    if kind in ("app", "document") and not receipt.get("id"):
+        raise ValueError("created object ID required")
+    if status == "submitted":
+        if not receipt.get("release_id"):
+            raise ValueError("submitted publication needs release ID")
+        return
+    if kind in ("publish", "document") and not receipt.get("url"):
+        raise ValueError("successful delivery URL required")
+    if command == READBACKS["publish"]:
+        if response_value(response, "data.status") != "finished" or response_value(response, "data.online_url") != receipt["url"]:
+            raise ValueError("release needs finished status and matching online URL")
+    elif command == WRITES["publish"] and response_value(response, "data.url") != receipt["url"]:
+        raise ValueError("publish URL must match data.url")
+
+
 def operation(root, run, data):
     kind, action = data.get("kind"), data.get("action")
     if kind not in ("document", "app", "publish"):
@@ -223,7 +254,8 @@ def operation(root, run, data):
         raise ValueError("operation outside authorized delivery scope")
     attempts = run["operations"][kind]
     if action == "start":
-        if len(attempts) >= 2 or (attempts and not (attempts[-1]["status"] == "failed" and attempts[-1].get("confirmed_not_applied"))):
+        if attempts and (len(attempts) >= 2 or attempts[-1]["status"] != "failed" or
+                         attempts[-1].get("confirmed_not_applied") is not True):
             raise ValueError("reconcile existing operation; no uncertain/applied retry")
         ids = data.get("artifact_ids", [])
         if not ids:
@@ -248,57 +280,52 @@ def operation(root, run, data):
         status = data["status"]
         if status not in ("unknown", "submitted", "succeeded", "failed"):
             raise ValueError("invalid result state")
+        if status == "submitted" and kind != "publish":
+            raise ValueError("only publication may be submitted")
         receipt = data.get("receipt", {})
         if status in ("succeeded", "submitted", "failed"):
-            command = {"document": ["docs", "+create"], "app": ["apps", "+create"], "publish": ["apps", "+html-publish"]}[kind]
+            command = WRITES[kind]
             reconciled = data.get("reconciled") is True
             if reconciled:
                 if not data.get("reason"):
                     raise ValueError("reconciliation needs its matching reason")
-                command = {"document": ["docs", "+fetch"], "app": ["apps", "+access-scope-get"], "publish": ["apps", "+release-get"]}[kind]
+                command = READBACKS[kind]
             elif item["status"] == "submitted" and kind == "publish":
-                command = ["apps", "+release-get"]
+                command = READBACKS[kind]
             release_id = item.get("release_id") or item["receipt"].get("release_id")
             if reconciled and not release_id:
                 release_id = receipt.get("release_id")
-            if status == "failed":
+            if status == "failed" and command[-1] == "+release-get":
+                call, response = successful_call(root, run, data.get("call_id"), command)
+                if response_value(response, "data.status") != "failed":
+                    raise ValueError("release failure must be confirmed by release status")
+            elif status == "failed":
                 call = next((c for c in run["calls"] if c["id"] == data.get("call_id")), {})
                 if call.get("outcome") != "failed" or call.get("argv", [])[1:3] != command:
                     raise ValueError("failed operation needs matching failed call")
                 if command[-1] in ("+create", "+html-publish"):
                     if call.get("operation_request_tag") != item["request_tag"]:
                         raise ValueError("call is not bound to this operation's input version")
-                elif command[-1] != "+release-get":
+                else:
                     raise ValueError("a failed readback cannot settle an uncertain write")
                 for stream in ("stdout", "stderr"):
                     checked_capture(root, call, stream)
-                if data.get("confirmed_not_applied") and not data.get("reason"):
-                    raise ValueError("confirmed-not-applied needs reconciliation reason")
             else:
-                call, response = successful_call(root, run, data.get("call_id"), command)
+                target = receipt.get("id") if reconciled and kind != "publish" else None
+                call, response = successful_call(root, run, data.get("call_id"), command, target)
                 if not reconciled and command[-1] != "+release-get" and call.get("operation_request_tag") != item["request_tag"]:
                     raise ValueError("call is not bound to this operation's input version")
                 if reconciled:
-                    target = receipt.get("id") or item["receipt"].get("release_id") or receipt.get("release_id")
-                    if kind != "publish" and (not target or not any(str(target) in arg for arg in call["argv"])):
-                        raise ValueError("reconciliation must target the actual object/release")
                     checks = data.get("checks", [])
                     if not checks or not all(x in "\n".join(values(response.get("data"))) for x in checks):
                         raise ValueError("reconciliation content checks missing/failed")
-                if not receipt or not all(str(v) in values(response.get("data")) for v in receipt.values()):
-                    raise ValueError("IDs/URLs must come from this call's raw receipt")
-                if kind in ("app", "document") and not receipt.get("id"):
-                    raise ValueError("created object ID required")
-                if kind in ("publish", "document") and status == "succeeded" and not receipt.get("url"):
-                    raise ValueError("successful delivery URL required")
-                if kind == "publish" and status == "submitted" and not receipt.get("release_id"):
-                    raise ValueError("submitted publication needs release ID")
-                if kind == "publish" and command[-1] == "+release-get" and "finished" not in values(response.get("data")):
-                    raise ValueError("release is not finished")
+                check_receipt(kind, command, status, receipt, response)
+            if status == "failed" and data.get("confirmed_not_applied") and not data.get("reason"):
+                raise ValueError("confirmed-not-applied needs reconciliation reason")
             if kind == "publish":
                 check_publish_call(root, run, item, call, release_id)
             if status != "failed":
-                item["receipt_command"] = command
+                item["receipt_command"] = command.copy()
         item.update(status=status, receipt=receipt or item["receipt"], call_id=data.get("call_id"),
                     confirmed_not_applied=data.get("confirmed_not_applied", False), reason=data.get("reason"), updated_at=timestamp())
         if kind == "publish" and receipt.get("release_id"):
@@ -307,7 +334,7 @@ def operation(root, run, data):
         if not attempts or attempts[-1]["status"] != "succeeded" or kind == "publish":
             raise ValueError("verify a successful document or app")
         item = attempts[-1]
-        command = ["docs", "+fetch"] if kind == "document" else ["apps", "+access-scope-get"]
+        command = READBACKS[kind]
         call, response = successful_call(root, run, data.get("call_id"), command, item["receipt"]["id"])
         checks = data.get("checks", [])
         content = "\n".join(values(response.get("data")))
@@ -323,7 +350,7 @@ def operation(root, run, data):
         else:
             expected = run["delivery"].get("expected_visibility", "creator")
             locator = data.get("visibility_locator", "")
-            actual = visibility_at(response, locator)
+            actual = response_value(response, locator)
             if actual != expected or not actual or not locator:
                 raise ValueError("actual visibility must match authorized audience with a response locator")
             verification.update(expected_visibility=expected, actual_visibility=actual,
@@ -353,22 +380,24 @@ def delivery_checks(root, run):
                 missing.append(kind + ": input artifact changed: " + aid)
         try:
             # Recheck recorded call and readback hashes, never trust a standalone succeeded flag.
-            command = item.get("receipt_command") or {"document": ["docs", "+create"], "app": ["apps", "+create"], "publish": ["apps", "+html-publish"]}[kind]
+            command = item.get("receipt_command") or WRITES[kind]
             call = next((c for c in run["calls"] if c["id"] == item.get("call_id")), {})
             if kind == "publish" and call.get("argv", [])[1:3] == ["apps", "+release-get"]:
                 command = ["apps", "+release-get"]
-            _, response = successful_call(root, run, item.get("call_id"), command)
+            if command not in (WRITES[kind], READBACKS[kind]):
+                raise ValueError("operation receipt command mismatch")
+            target = item["receipt"]["id"] if kind != "publish" and command == READBACKS[kind] else None
+            _, response = successful_call(root, run, item.get("call_id"), command, target)
             if kind == "publish":
                 check_publish_call(root, run, item, call, item.get("release_id") or item["receipt"].get("release_id"))
             if command[-1] in ("+create", "+html-publish") and call.get("operation_request_tag") != item.get("request_tag"):
                 raise ValueError("call is not bound to this operation")
-            if not all(str(v) in values(response.get("data")) for v in item["receipt"].values()):
-                raise ValueError("remote receipt IDs/URLs changed")
+            check_receipt(kind, command, item["status"], item["receipt"], response)
             if kind in ("document", "app"):
                 verify = item.get("verification", {})
                 if verify.get("content_sha256") != item.get("content_sha256"):
                     raise ValueError("missing/current-version readback required")
-                verify_command = ["docs", "+fetch"] if kind == "document" else ["apps", "+access-scope-get"]
+                verify_command = READBACKS[kind]
                 _, raw = successful_call(root, run, verify.get("call_id"), verify_command, item["receipt"]["id"])
                 checks = verify.get("checks", [])
                 if not checks or not all(x in "\n".join(values(raw.get("data"))) for x in checks):
@@ -378,7 +407,7 @@ def delivery_checks(root, run):
                 if kind == "app" and (not verify.get("actual_visibility") or verify.get("actual_visibility") != verify.get("expected_visibility")):
                     raise ValueError("actual visibility not verified")
                 if kind == "app":
-                    actual = visibility_at(raw, verify.get("visibility_locator", ""))
+                    actual = response_value(raw, verify.get("visibility_locator", ""))
                     if actual != run["delivery"].get("expected_visibility", "creator"):
                         raise ValueError("visibility receipt does not match authorized audience")
         except (KeyError, ValueError, OSError, TypeError) as exc:

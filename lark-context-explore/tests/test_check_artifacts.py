@@ -47,6 +47,11 @@ def round_(**kwargs):
 
 
 class ArtifactScenarios(unittest.TestCase):
+    def test_read_only_audit_rejects_a_recorded_write(self):
+        run, evidence = bundle(read_only=True)
+        run["calls"][0]["argv"][2] = "+update"
+        self.assertIn("unsupported read or unbounded probe", checks.validate(run, evidence))
+
     def test_default_background_does_not_request_external_outputs(self):
         run, evidence = bundle()
         self.assertFalse(any(run["delivery"].values()))

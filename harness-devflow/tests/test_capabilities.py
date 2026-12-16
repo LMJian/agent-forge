@@ -38,8 +38,12 @@ class CapabilityTests(RepoCase):
         return capabilities.prepare(self.flow, "recon", "Establish old return-value behavior")
 
     def test_recon_uses_bundled_copy_and_is_idempotent(self):
-        with patch.object(Path, "home", side_effect=AssertionError("No home-directory discovery")):
+        with patch.object(Path, "home", side_effect=AssertionError("No home-directory discovery")), \
+             patch.object(capabilities, "snapshots", wraps=capabilities.snapshots) as snapshot:
             use = self.recon()
+            paths = [path for call in snapshot.call_args_list for path in call.args[1]]
+            self.assertEqual(len(paths), len(set(paths)))
+            self.assertEqual(set(paths), {str(self.root / e["path"]) for e in use["source_evidence"]})
             again = capabilities.prepare(self.flow, "recon", "Reuse the same prepared investigation")
         self.assertEqual(use["provider"], "brownfield-recon")
         self.assertEqual(use["id"], again["id"])

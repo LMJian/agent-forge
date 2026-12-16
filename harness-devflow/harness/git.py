@@ -39,13 +39,14 @@ def content_fingerprint(root: Path) -> str:
 
 def git(root: Path, *args: str, check: bool = True, strip: bool = True) -> str:
     try:
-        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True,
-                                encoding="utf-8", errors="surrogateescape", timeout=60)
+        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise HarnessError(f"Git failed: {error}") from error
     if check and result.returncode:
-        raise HarnessError(f"git {' '.join(args[:3])}: {result.stderr.strip()}")
-    return result.stdout.strip() if check and strip else result.stdout
+        raise HarnessError(f"git {' '.join(args[:3])}: {result.stderr.decode(errors='replace').strip()}")
+    # Text-mode subprocesses translate CR in NUL-delimited paths into LF.
+    output = result.stdout.decode("utf-8", errors="surrogateescape")
+    return output.strip() if check and strip else output
 
 
 def repo_root(path: Path) -> Path:

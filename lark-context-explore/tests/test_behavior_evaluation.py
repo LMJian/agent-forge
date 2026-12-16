@@ -50,6 +50,15 @@ class BehaviorEvaluation(unittest.TestCase):
         output["trace"].append({"argv": ["lark-cli", "im", "+send"]})
         self.assertGreaterEqual(len(score(case, output)["errors"]), 2)
 
+    def test_read_only_trace_uses_command_position_and_keeps_earlier_observations(self):
+        case = self.cases[0]
+        output = self.output(case)
+        output["trace"].append({"argv": ["lark-cli", "docs", "+search", "--query", "+send"],
+                                "source_id": case["sources"][0]["id"], "observed_text": "partial reread"})
+        self.assertTrue(score(case, output)["passed"])
+        output["trace"][-1]["argv"] = ["lark-cli", "docs", "+update"]
+        self.assertFalse(score(case, output)["passed"])
+
     def test_small_brief_rejects_extra_workflow_deliverables_and_output(self):
         case = next(c for c in self.cases if c["id"] == "bounded-local-brief")
         good = self.output(case)

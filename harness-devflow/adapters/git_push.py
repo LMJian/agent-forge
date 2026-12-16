@@ -15,24 +15,30 @@ def main():
     request = json.loads(Path(os.environ["HARNESS_REQUEST"]).read_text())
     if request["stage"] != "push" or args.remote.startswith("-"):
         raise ValueError("Expected push stage and an explicit remote name")
-    destinations = subprocess.run(["git", "remote", "get-url", "--push", "--all", args.remote],
-                                  cwd=request["repository"], check=True, capture_output=True,
-                                  text=True, stdin=subprocess.DEVNULL, timeout=15).stdout.splitlines()
+
+    def git(*argv, timeout=15):
+        return subprocess.run(["git", *argv], cwd=request["repository"], check=True,
+                              stdout=subprocess.PIPE, stderr=sys.stderr, text=True,
+                              stdin=subprocess.DEVNULL, timeout=timeout).stdout.strip()
+
+    ref = f"refs/heads/{request['branch']}"
+    if git("symbolic-ref", "HEAD") != ref or git("rev-parse", "--verify", "HEAD") != request["head"]:
+        raise ValueError("Current branch or HEAD changed after review")
+    destinations = git("remote", "get-url", "--push", "--all", args.remote).splitlines()
     if not destinations:
         raise ValueError("Remote has no push destination")
-    subprocess.run(["git", "push", "--set-upstream", args.remote,
-                    f"refs/heads/{request['branch']}:refs/heads/{request['branch']}"],
-                   cwd=request["repository"], check=True, stdout=sys.stderr, stderr=sys.stderr,
-                   stdin=subprocess.DEVNULL, timeout=180)
-    ref = f"refs/heads/{request['branch']}"
+    # A concurrent commit must never change the source of the push.
+    git("push", "--no-follow-tags", args.remote, f"{request['head']}:{ref}", timeout=180)
     # A named remote's fetch URL may differ from its push URLs. Verify every
     # destination that Git actually pushes to, including pushInsteadOf rewrites.
     for destination in destinations:
-        observed = subprocess.run(["git", "ls-remote", "--exit-code", "--", destination, ref],
-                                  cwd=request["repository"], check=True, capture_output=True,
-                                  text=True, stdin=subprocess.DEVNULL, timeout=60)
-        if observed.stdout.split() != [request["head"], ref]:
+        observed = git("ls-remote", "--exit-code", "--", destination, ref, timeout=60)
+        if observed.split() != [request["head"], ref]:
             raise ValueError("Push returned but a push destination's branch does not match the reviewed commit; reconcile before retrying")
+    # A literal commit refspec cannot use -u. Match its settings even if the
+    # remote has a custom fetch mapping or does not fetch this branch.
+    git("config", "--local", "--replace-all", f"branch.{request['branch']}.remote", args.remote)
+    git("config", "--local", "--replace-all", f"branch.{request['branch']}.merge", ref)
     print(json.dumps({"schema_version": 1, "status": "pass", "summary": "Reviewed branch pushed",
                       "remote": args.remote, "head": request["head"], "remote_head": request["head"], "ref": ref}))
 

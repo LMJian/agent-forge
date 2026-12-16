@@ -10,6 +10,19 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 class DeepSeekSyncTests(unittest.TestCase):
+    def test_invalid_options_never_start_sync(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            script, environment = self.install_fixture(fixture)
+            local = fixture / "codex/AGENTS.md"
+            local.write_text("personal rules")
+            for args in (["--chek"], ["--check", "extra"]):
+                with self.subTest(args=args):
+                    result = subprocess.run([script, *args], env=environment, capture_output=True)
+                    self.assertEqual(result.returncode, 2)
+                    self.assertEqual(local.read_text(), "personal rules")
+                    self.assertFalse((fixture / "backups").exists())
+
     def install_fixture(self, fixture):
         environment = {
             **os.environ,

@@ -126,6 +126,13 @@ class ReviewEvidenceTests(RepoCase):
                 with self.assertRaisesRegex(HarnessError, "preserve unrelated|unknown, not confirmed"):
                     self.complete_report(report)
 
+    def test_fixture_and_test_sources_cannot_prove_production_behavior(self):
+        for path in ("fixtures/store.py", "service_test.py", "store.test.ts"):
+            with self.subTest(path=path):
+                self.write(path, SERVICE)
+                with self.assertRaisesRegex(HarnessError, "mock/test"):
+                    review_evidence.anchor(self.flow, self.source(path=path), "producer", production=True)
+
     def test_mock_only_sources_and_missing_states_or_boundaries_are_blocked(self):
         self.execute_checks()
         for mutation in ("mock", "producer", "empty", "boundary", "gap", "line", "receipt", "unverified"):
