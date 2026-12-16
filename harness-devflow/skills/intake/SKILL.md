@@ -7,6 +7,10 @@ description: "Define acceptance and implementation tasks for the intake stage of
 
 Read [the runtime contract](../flow/references/runtime.md). Run `next` for the selected `intake` stage.
 
+For observation-only work, use the [observation contract](../../references/review-scope.md#observation-only-work).
+Map fields to existing values and missing behavior before coding. If a requested value needs
+new state or business work, explain the gap and the cheapest alternative before expanding scope.
+
 Apply [design changes](../../references/design-changes.md): identify interface/storage changes
 and reuse before coding. Use bundled server-tech-design for a reviewable backend proposal,
 including relevant contracts and diagrams. Select `design_approval` for material changes and

@@ -145,6 +145,11 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool) -> 
         from .engineering import AREAS
         result["engineering"] = {"areas": list(AREAS),
                                  "instruction": "Assess details.engineering: reason and final-review checks per area; empty checks need an inapplicability reason. Applicable resource areas need measured budgets. Review can reuse an unchanged intake assessment."}
+        if state.get("observation"):
+            result["engineering"]["instruction"] += (
+                " Observation only: map details.observation_fields to source and missing behavior at intake"
+                " or standalone review. Compare results with the base including sink failure and timeout."
+                " Measure business_io_delta (io min=max=0). See references/review-scope.md.")
     if stage == "review":
         from . import review_scope
         scope = review_scope.inventory(workflow.root, state)

@@ -49,6 +49,9 @@ unknown coverage. Runtime completion/delivery gates recheck detected changes and
    profile and endpoint. A Git repository with an initial commit is required. Detached HEAD
    and existing uncommitted changes are supported; preserve user changes.
 6. Start with `start --goal ... --profile ... --assistance ... --target ... --domain ...`.
+   Classify by the user-visible outcome. Add `--observation` to `start` or `start-review`
+   when only measuring existing behavior, even for one extra field. Business-critical
+   delivery (e.g. billing) follows its own contract. Separate mixed objectives.
    For an existing MR, use --mr URL with start-review or start. For offline inspection
    pin --target-ref and disclose missing CI. Follow [complete-change review](../../references/review-scope.md).
 

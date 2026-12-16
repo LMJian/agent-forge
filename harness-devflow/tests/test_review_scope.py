@@ -11,7 +11,7 @@ from harness import gates, mr_checks, review_scope
 from harness.engine import Workflow
 from harness.model import HarnessError
 from harness.storage import atomic_json, read_json
-from test_workflow import RepoCase
+from test_workflow import RepoCase, engineering_assessment
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/harness.py"
 LINK = "https://code.example/team/service/merge_requests/12"
@@ -183,27 +183,89 @@ print(json.dumps({'status':'success','data':result}))
                 with self.assertRaisesRegex(HarnessError, "independent releases"):
                     review_scope.provenance(self.root, self.base, proof, [])
 
+    def observation_checks(self):
+        path = self.root / ".harness/project.json"
+        config = read_json(path)
+        config["checks"]["unit"]["budget"] = {
+            "workload": {"path": "lookup"}, "inputs": [],
+            "metrics": {"business_io_delta": {"area": "io", "unit": "count", "min": 0, "max": 0}}}
+        atomic_json(path, config)
+        assessment = engineering_assessment()
+        assessment["io"] = {"reason": "Compare operation counts per request", "checks": ["unit"]}
+        return assessment
+
+    def test_observation_intake_requires_sources_even_when_the_emitter_is_unchanged(self):
+        assessment = self.observation_checks()
+        self.cli("start", "--base", "main", "--profile", "light", "--observation", "--goal", "Measure lookup age")
+        self.assertIn("observation_fields", self.cli("next")["engineering"]["instruction"])
+        details = {"acceptance": ["age when known"], "approach": "Reuse the lookup response",
+                   "verification": "Compare reads with and without the observer",
+                   "modules": [{"id": "core", "depends_on": [], "acceptance": ["age when known"]}]}
+        with self.assertRaisesRegex(HarnessError, "business I/O delta"):
+            self.flow.complete("intake", str(self.report("intake", details=details)))
+        details["engineering"] = assessment
+        with self.assertRaisesRegex(HarnessError, "observation_fields"):
+            self.flow.complete("intake", str(self.report("intake", details=details)))
+        details["observation_fields"] = {"age": {"source": "response.timestamp"}}
+        with self.assertRaisesRegex(HarnessError, "age.missing"):
+            self.flow.complete("intake", str(self.report("intake", details=details)))
+        details["observation_fields"]["age"]["missing"] = "omit"
+        self.flow.complete("intake", str(self.report("intake", details=details)))
+        self.write("fields.py", "def fields(response): return {'age': response.timestamp}\n")
+        scope = self.cli("review-scope")
+        item = {"status": "verified", "reason": "Capture age",
+                "source": {"path": "fields.py", "quote": "response.timestamp"}}
+        with self.assertRaisesRegex(HarnessError, "independent requirement"):
+            review_scope.validate(self.flow, self.flow.load(), {"details": {
+                "scope_review": {"id": scope["id"], "items": {"reporting:<task>": item}}}})
+        changed = {"age": {"source": "new store", "missing": "zero"}}
+        with self.assertRaisesRegex(HarnessError, "reopen intake"):
+            review_scope.validate(self.flow, self.flow.load(), {"details": {"observation_fields": changed}})
+
     def test_reporting_invariants_and_count_gap_on_the_public_cli(self):
+        assessment = self.observation_checks()
+        path = self.root / ".harness/project.json"
+        config = read_json(path)
+        config["checks"]["other"] = {"argv": [sys.executable, "-m", "unittest", "discover",
+                                              "-s", "tests", "-p", "test_base.py", "-v"]}
+        config["stage_checks"]["review"].append("other")
+        atomic_json(path, config)
         self.write("events.py", """def call(stage, telemetry):
     if stage == 'early':
         return 'error'
     telemetry.rpc += 1
     if telemetry.enabled:
-        telemetry.send_event()
+        try:
+            telemetry.send_event(stage)
+        except (TimeoutError, ValueError):
+            pass
     return 'error' if stage == 'cursor' else 'ok'
 """)
-        self.write("tests/test_events.py", """import unittest
+        self.write("tests/test_events.py", """import json, os, unittest
+from pathlib import Path
 from events import call
 class Sink:
     def __init__(self, enabled=True):
-        self.enabled, self.rpc, self.sent = enabled, 0, 0
-    def send_event(self):
+        self.enabled, self.rpc, self.sent, self.writes = enabled, 0, 0, 0
+    def send_event(self, stage):
+        if stage == 'failure': raise ValueError()
+        if stage == 'timeout': raise TimeoutError()
         self.sent += 1
 
 class Contract(unittest.TestCase):
+    delta = 0
+
+    @classmethod
+    def tearDownClass(cls):
+        Path(os.environ["HARNESS_METRICS_FILE"]).write_text(json.dumps({
+            "workload": {"path": "lookup"},
+            "measurements": {"business_io_delta": {"value": cls.delta, "unit": "count"}}}))
+
     def run_call(self, stage, enabled=True):
         sink = Sink(enabled)
-        return call(stage, sink), sink.rpc, sink.sent
+        result = call(stage, sink)
+        Contract.delta += abs(sink.rpc - int(stage != "early")) + sink.writes
+        return result, sink.rpc, sink.sent
     def test_switch(self):
         self.assertEqual(self.run_call('ok'), ('ok', 1, 1))
         self.assertEqual(self.run_call('ok', False), ('ok', 1, 0))
@@ -211,24 +273,58 @@ class Contract(unittest.TestCase):
         self.assertEqual(self.run_call('early'), ('error', 0, 0))
     def test_cursor(self):
         self.assertEqual(self.run_call('cursor'), ('error', 1, 1))
+    def test_failure(self):
+        self.assertEqual(self.run_call('failure'), ('ok', 1, 0))
+    def test_timeout(self):
+        self.assertEqual(self.run_call('timeout'), ('ok', 1, 0))
 """)
-        self.cli("start-review", "--target-ref", "main", "--goal", "Review instrumentation",
+        self.cli("start-review", "--target-ref", "main", "--goal", "Review instrumentation", "--observation",
                  "--acceptance", "Do not change tool results")
+        self.cli("next")
+        original = (self.root / "events.py").read_text()
+        self.write("events.py", original.replace("rpc += 1", "rpc += 1\n    telemetry.writes += 1"))
+        self.assertEqual(self.cli("verify", expected=1)["status"], "failed")
+        receipt = self.flow.load()["runs"][-1]
+        self.assertEqual(receipt["exit_code"], 0)
+        self.assertIn("business_io_delta", receipt["error"])
+        self.write("events.py", original)
+        self.flow.reopen("review", "Removed the redundant write")
         self.cli("next")
         self.assertEqual(self.cli("verify")["status"], "passed")
         scope = self.cli("review-scope")
         cases = {}
         gap = "Validation never reaches the RPC. A cursor failure occurs after the event."
         item = {"reason": gap, "source": self.source, "status": "verified", "cases": cases}
-        data = {"scope_review": {"id": scope["id"], "items": {"reporting:events.py": item}}}
+        data = {"engineering": assessment, "scope_review": {"id": scope["id"], "items": {"reporting:<task>": item}}}
+        self.assertIn("observation_fields", self.submit(data, expected=2)["error"])
+        data["observation_fields"] = {"action": {"source": "current operation", "missing": "skip event"}}
+        item["status"] = "not_applicable"
+        self.assertIn("cannot be waived", self.submit(data, expected=2)["error"])
+        item["status"] = "verified"
         for key, name, count, result in (("on_off", "switch", 1, "ok"), ("early_failure", "early", 0, "error"),
                                          ("post_rpc_failure", "cursor", 1, "error")):
             cases[key] = {"check": "unit", "marker": "test_" + name, "entries": 1, "rpc_calls": count,
                           "events": count, "baseline": result, "observed": result}
+        self.assertIn("counterexamples", self.submit(data, [gap], 2)["error"])
+        for mode in ("failure", "timeout"):
+            cases["send_" + mode] = dict(cases["on_off"], marker="test_" + mode, events=0)
+        cases["send_timeout"] = {"not_applicable": "no incidents seen"}
+        self.assertIn("cannot be waived", self.submit(data, [gap], 2)["error"])
+        cases["send_timeout"] = dict(cases["on_off"], marker="test_timeout", events=0)
         self.assertIn("event count gaps", self.submit(data, expected=2)["error"])
         cases["post_rpc_failure"]["observed"] = "ok"
         self.assertIn("differs", self.submit(data, [gap], 2)["error"])
         cases["post_rpc_failure"]["observed"] = "error"
+        timeout = cases["send_timeout"]
+        cases["early_failure"]["events"] = 1
+        cases["send_timeout"] = dict(timeout, events=2)
+        self.assertIn("event count gaps", self.submit(data, expected=2)["error"])
+        cases["early_failure"]["events"] = 0
+        cases["send_timeout"] = dict(timeout, entries=0)
+        self.assertIn("at least one request", self.submit(data, [gap], 2)["error"])
+        cases["send_timeout"] = dict(timeout, check="other", marker="test_value")
+        self.assertIn("business_io_delta", self.submit(data, [gap], 2)["error"])
+        cases["send_timeout"] = timeout
         self.assertEqual(self.submit(data, [gap])["status"], "complete")
 
     def test_storage_boundary_and_idempotency_evidence(self):
@@ -353,6 +449,12 @@ class Storage(unittest.TestCase):
                                                "reporting:record.go", "identity:record.go"})
         self.assertEqual(set(scope["items"]["storage:record.go"]["cases"]),
                          {"old_data", "mixed_batch", "retry_identity", "copy_filter", "size_boundary"})
+        self.assertNotIn("send_timeout", scope["items"]["reporting:record.go"]["cases"])
+        state = {"base_sha": base, "observation": True}
+        observed = review_scope.inventory(self.root, state)
+        self.assertEqual(observed["items"]["reporting:<task>"]["paths"], ["info.thrift", "record.go"])
+        state["review_context"] = {"acceptance": ["Use existing results only"]}
+        self.assertNotEqual(observed["id"], review_scope.inventory(self.root, state)["id"])
 
 
 class DecisionTests(unittest.TestCase):

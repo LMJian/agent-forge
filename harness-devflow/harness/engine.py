@@ -102,7 +102,8 @@ class Workflow:
         atomic_json(self.path, state)
 
     def start(self, goal: str, base_ref: str | None = None, *, options: dict | None = None,
-              acceptance: list[str] | None = None, mr: str | None = None, target_ref: str | None = None) -> dict:
+              acceptance: list[str] | None = None, mr: str | None = None, target_ref: str | None = None,
+              observation: bool = False) -> dict:
         nonempty(goal, "goal")
         config = self.config
         workflow = resolve_workflow(config, options)
@@ -144,6 +145,8 @@ class Workflow:
                      "workflow": workflow, "workflow_overrides": options or {}, "stages": {},
                      "runs": [], "capability_uses": [], "modules": {}, "waves": [], "wave_index": 0,
                      "history": [], "events": []}
+            if observation:
+                state["observation"] = True
             if remote:
                 state["mr"] = remote
             if workflow["entry"] == "review":
@@ -334,6 +337,9 @@ class Workflow:
         if stage == "intake":
             from .engineering import validate_assessment
             validate_assessment(state, details)
+            if state.get("observation"):
+                from .review_scope import validate_fields
+                validate_fields(details)
             acceptance = strings(details.get("acceptance"), "intake.details.acceptance")
             module_waves(details.get("modules"))
             covered = set()

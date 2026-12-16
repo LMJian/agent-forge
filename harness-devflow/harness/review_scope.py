@@ -9,6 +9,7 @@ import re
 
 from . import check_scope, git
 from .design_guard import _source, MAX_TOTAL, test_path
+from .engineering import measures_business_io
 from .model import HarnessError, digest, nonempty, require
 from .storage import inside, read_json
 
@@ -30,6 +31,18 @@ EXPECT = {"compatibility": ["legacy_input"], "mechanism": ["failure_isolation"],
           "storage": ["size_boundary", "retry_identity", "old_data", "copy_filter", "mixed_batch"],
           "identity": ["retry_identity"], "reporting": ["on_off", "early_failure", "post_rpc_failure"],
           "wire": ["existing_caller"], "acceptance": ["counterexample"]}
+OBSERVATION = "reporting:<task>"
+
+
+def validate_fields(details):
+    fields = details.get("observation_fields")
+    require(isinstance(fields, dict) and fields, "Map details.observation_fields before implementing or reviewing")
+    for field, mapping in fields.items():
+        nonempty(field, "observation field name")
+        require(isinstance(mapping, dict), f"{field}: give source and missing behavior")
+        for key in ("source", "missing"):
+            nonempty(mapping.get(key), f"observation_fields.{field}.{key}")
+    return fields
 
 
 def protects_existing(text):
@@ -66,9 +79,13 @@ def inventory(root, state):
     fingerprint = git.fingerprint(root)
     delta = check_scope.changed_paths(root, base)
     items, skipped, total = {}, [], 0
+    # A field-only edit may never touch the emitter. Check the whole operation
+    # once, independent of how many helpers contain reporting calls.
+    if state.get("observation"):
+        items[OBSERVATION] = {"cases": EXPECT["reporting"] + ["send_failure", "send_timeout"], "hits": [], "paths": []}
 
     def add(kind, path, line, sample):
-        key = kind + ":" + path
+        key = OBSERVATION if kind == "reporting" and state.get("observation") else kind + ":" + path
         item = items.setdefault(key, {"cases": EXPECT[kind], "hits": []})
         if kind == "compatibility" and test_path(path):
             # A nested historical fixture must prove the enclosing key too.
@@ -77,11 +94,15 @@ def inventory(root, state):
                 item["objects"] = sorted(set(fields) | set(item.get("objects", [])))
         if len(item["hits"]) < 4:
             item["hits"].append({"line": line, "sample": sample.strip()[:150]})
+            if key == OBSERVATION:
+                item["hits"][-1]["path"] = path
 
     for path in delta["paths"]:
         suffix = Path(path).suffix
         if path.startswith((".harness/", ".artifacts/")):
             continue
+        if OBSERVATION in items and suffix in SOURCE and not test_path(path):
+            items[OBSERVATION]["paths"].append(path)
         if path in delta["opaque"] or suffix not in SOURCE:
             skipped.append(path)
             continue
@@ -118,8 +139,11 @@ def inventory(root, state):
                 add("storage", path, num, line)
     criteria = state.get("review_context", {}).get("acceptance", [])
     intake = state.get("stages", {}).get("intake", {})
+    fields = None
     if intake.get("status") == "done":
-        criteria = read_json(inside(root, intake["report"]))["details"]["acceptance"]
+        details = read_json(inside(root, intake["report"]))["details"]
+        criteria = details["acceptance"]
+        fields = details.get("observation_fields")
     for n, text in enumerate(criteria, 1):
         if UNSETTLED.search(text) or protects_existing(text):
             add("acceptance", str(n), n, text)
@@ -127,7 +151,7 @@ def inventory(root, state):
     require(git.fingerprint(root) == fingerprint, "Diff changed during review scan")
     return {"base_sha": base, "head": git.head(root), "changed": len(delta["paths"]),
             "unscanned": skipped[:24], "unscanned_count": len(skipped), "items": items,
-            "id": digest([base, fingerprint, items])}
+            "id": digest([base, fingerprint, items, criteria, fields])}
 
 
 def assert_decision(note, *, pinned=False):
@@ -260,6 +284,14 @@ def executed(root, runs, marker):
 def validate(workflow, state, report):
     root = workflow.root
     scope = inventory(root, state)
+    if state.get("observation"):
+        details = report.get("details", {})
+        if state["stages"]["intake"]["status"] == "done":
+            planned = validate_fields(workflow.report_for(state, "intake")["details"])
+            require(details.get("observation_fields", planned) == planned,
+                    "Observation fields changed; reopen intake and recheck the full diff")
+        else:
+            validate_fields(details)
     data = report.get("details", {}).get("scope_review", {})
     require(isinstance(data, dict), "scope_review must be an object")
     if not scope["items"] and not data:
@@ -281,6 +313,7 @@ def validate(workflow, state, report):
                         for f in report["findings"]), "Keep deferred scope visible as an unresolved warning")
             continue
         if status == "not_applicable":
+            require(key != OBSERVATION, "Observation evidence cannot be waived")
             require(kind in {"mechanism", "identity", "storage", "reporting"},
                     "A compatibility claim, decision or wire change needs independent evidence")
             quote = evidence(root, item.get("source"), artifacts)
@@ -289,7 +322,8 @@ def validate(workflow, state, report):
             continue
         require(status == "verified", f"Unverified review evidence for {key}")
         quote = evidence(root, item.get("source"), artifacts)
-        require(artifacts[-1] != path and quote != reason,
+        require(artifacts[-1] != path and quote != reason and
+                artifacts[-1] not in scope["items"][key].get("paths", []),
                 "An implementation or its own rationale cannot be the independent requirement")
         if kind == "wire":
             for field in ("producer", "consumer", "sdk", "storage", "documentation"):
@@ -297,9 +331,9 @@ def validate(workflow, state, report):
         if (kind == "compatibility" or scope["items"][key].get("needs_origin")
                 or protects_existing(reason) or protects_existing(quote)):
             provenance(root, state["base_sha"], item.get("origin"), artifacts, scope["items"][key].get("objects", []))
-        if kind == "mechanism":
-            nonempty(item.get("existing_alternative"), "existing mechanism considered")
-            nonempty(item.get("failure_without_change"), "concrete failure without the new mechanism")
+        if kind == "mechanism" or (state.get("observation") and kind in {"storage", "wire"}):
+            nonempty(item.get("existing_alternative"), f"{key}: existing alternative considered")
+            nonempty(item.get("failure_without_change"), f"{key}: which requirement fails without this change")
         cases = item.get("cases")
         require(isinstance(cases, dict) and set(cases) == set(scope["items"][key]["cases"]),
                 f"Missing counterexamples for {key}")
@@ -307,7 +341,8 @@ def validate(workflow, state, report):
         for scenario, case in cases.items():
             require(isinstance(case, dict), "Expected a regression case")
             if "not_applicable" in case:
-                require(kind in {"storage", "reporting"} and scenario not in {"on_off", "old_data"}, "A required regression cannot be waived")
+                require(kind in {"storage", "reporting"} and scenario not in {"on_off", "old_data", "send_failure", "send_timeout"},
+                        "A required regression cannot be waived")
                 nonempty(case["not_applicable"], "explain unreachable scenario")
                 evidence(root, case.get("source"), artifacts)
                 require(Path(artifacts[-1]).suffix in SOURCE, "Cite production code for an unreachable case")
@@ -318,6 +353,9 @@ def validate(workflow, state, report):
             require(check in state["config"]["stage_checks"]["review"] and runs and
                     state["config"]["checks"][check].get("proof") not in {"static", "build"},
                     "Regression needs a current behavioral review check")
+            if key == OBSERVATION:
+                require(measures_business_io(state["config"]["checks"][check]),
+                        f"{scenario}: the check exercising this case must measure business_io_delta")
             marker = nonempty(case.get("marker"), "specific executed test or assertion in check output").strip()
             require(re.fullmatch(r"[\w./:\[\]-]{3,256}", marker) and marker.lower() not in {"pass", "passed", "tests"},
                     "Name the executed test, not a generic status")
@@ -331,7 +369,12 @@ def validate(workflow, state, report):
             if kind == "reporting":
                 for field in ("entries", "rpc_calls", "events"):
                     require(type(case.get(field)) is int and case[field] >= 0, f"{scenario}: missing {field}")
-                require(case["entries"] == case["events"] or any(
+                if key == OBSERVATION:
+                    require(case["entries"] > 0, f"{scenario}: exercise at least one request")
+                    if scenario == "on_off":
+                        require(case["events"] > 0, "Exercise a real enabled observation")
+                expected_loss = scenario in {"send_failure", "send_timeout"} and case["events"] < case["entries"]
+                require(expected_loss or case["entries"] == case["events"] or any(
                     f.get("severity") == "warning" and not f.get("resolved") and f.get("message") == reason
                     for f in report["findings"]), "Keep event count gaps visible as an unresolved warning")
             require(before == after, "Retained behavior differs from the baseline")

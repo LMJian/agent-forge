@@ -70,6 +70,8 @@ def parser() -> argparse.ArgumentParser:
     review.add_argument("--acceptance", action="append", required=True)
     review.add_argument("--target", choices=TARGETS, default="local")
     for entry in (start, review):
+        entry.add_argument("--observation", action="store_true",
+                           help="Verify instrumentation preserves business behavior and I/O")
         entry.add_argument("--target-ref", help="Offline review target ref; use its merge base for the whole diff")
         entry.add_argument("--mr", help="Existing Codebase MR or GitHub PR URL. Read target, description and CI")
     commands.add_parser("review-scope", help="Inspect risks and required evidence across the full diff")
@@ -253,12 +255,13 @@ def execute(args: argparse.Namespace) -> dict:
     w = Workflow(root, args.task)
     cmd = args.command
     if cmd == "start":
-        return w.start(args.goal, args.base, options=selected_options(args), mr=args.mr, target_ref=args.target_ref)
+        return w.start(args.goal, args.base, options=selected_options(args), mr=args.mr,
+                       target_ref=args.target_ref, observation=args.observation)
     if cmd == "start-review":
         require(args.base or args.mr or args.target_ref, "Specify --base, --target-ref, or --mr")
         return w.start(args.goal, args.base, options={"entry": "review", "profile": "light", "target": args.target,
                        "stages": {name: False for name in ("design", "design_audit", "test_design", "design_approval", "interfaces")}},
-                       acceptance=args.acceptance, mr=args.mr, target_ref=args.target_ref)
+                       acceptance=args.acceptance, mr=args.mr, target_ref=args.target_ref, observation=args.observation)
     if cmd in ("review-scope", "mr-status", "review-origin"):
         from . import mr_checks, review_scope
         state = w.load(active=False)

@@ -12,6 +12,11 @@ Run review-scope for the full diff. For an existing MR start with --mr URL, or
 including release evidence for old behavior, counterexamples, previous CI failures
 and title/description drift. Recheck related repositories after a contract change.
 
+For instrumentation alone use `start-review --observation` on direct entry. Compare with
+the base including disabled, failing and timed-out reporting. First ask which accepted
+outcome would fail if each added mechanism were removed. If the goal changed, reassess
+the whole diff and remove superseded code and tests before pursuing local fixes.
+
 Apply [design changes](../../references/design-changes.md): compare the actual diff with the
 accepted design, enumerate interface/storage deltas and verify approval for each material change.
 An unapproved delta blocks completion and delivery even if tests pass. Prepare a concrete proposal

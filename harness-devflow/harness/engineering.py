@@ -34,6 +34,11 @@ def validate_budget(budget):
         require(bound.get("min", -math.inf) <= bound.get("max", math.inf), "Metric minimum exceeds maximum")
 
 
+def measures_business_io(check):
+    delta = check.get("budget", {}).get("metrics", {}).get("business_io_delta", {})
+    return delta.get("area") == "io" and delta.get("min") == delta.get("max") == 0
+
+
 def validate_assessment(state, details, planned=None):
     assessment = details.get("engineering")
     require(isinstance(assessment, dict) and set(assessment) == set(AREAS),
@@ -50,7 +55,10 @@ def validate_assessment(state, details, planned=None):
             check = state["config"]["checks"][name]
             require(check.get("proof", "component") not in {"static", "build"},
                     f"engineering.{area} needs behavioral evidence at its check boundary, not static/build checks")
-        if names and area != "minimal_change":
+        if area == "io" and state.get("observation"):
+            require(any(measures_business_io(state["config"]["checks"][name]) for name in names),
+                    "Observation needs a measured business I/O delta (business_io_delta, min=max=0)")
+        elif names and area != "minimal_change":
             require(any(bound["area"] == area for name in names
                         for bound in state["config"]["checks"][name].get("budget", {}).get("metrics", {}).values()),
                     f"engineering.{area} needs a measured check budget metric for its own area")

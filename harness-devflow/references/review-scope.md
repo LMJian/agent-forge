@@ -9,7 +9,10 @@ For a local patch use `--base`. A patch base never narrows a linked review.
 
 ## Review source and decisions
 
-Run `review-scope` after edits. Its id covers the base, current code and detected risks.
+Run `review-scope` after edits. Its id covers the base, code, acceptance, intake field map and risks.
+When semantics change, reopen intake and affected stages or start a fresh standalone review.
+Reassess the full diff, tests and MR text against the latest user decision. Branch code and
+tests alone cannot establish a requirement.
 Read all paths including unscanned files. These language and keyword hints do not
 discover every compatibility assumption, consumer, deleted field or business effect.
 Trace each kept API, stored shape, fallback and historical test to the actual writer
@@ -32,6 +35,37 @@ tests and MR text. Include the other repositories' actual revisions. For multipl
 services count entries, RPCs and emitted events independently. Exercise validation
 before dispatch and failure after the RPC. Include duplicate/retry cases. If coverage
 is deliberately narrower, keep the gap visible even when the local change passes.
+
+## Observation-only work
+
+Use `--observation` on `start` and `start-review` when removing telemetry should leave
+business behavior intact. Decide from the goal, not event names or file paths. Treat
+required transactions, audit records and guaranteed delivery as business contracts.
+For mixed work, isolate the business change and compare instrumentation against that baseline.
+
+At intake or standalone review, map each field in `details.observation_fields`, for example
+`{"duration_ms":{"source":"elapsed time at request completion, milliseconds","missing":"omit"}}`.
+Reuse this map at review. Prefer existing results, context and delivery infrastructure.
+Do not substitute a different meaning for missing data. Identify which accepted outcome
+requires any new storage, protocol or processing and evaluate a cheaper alternative.
+Keep changes to business behavior separate and follow the existing design decision rules.
+
+`reporting:<task>` covers the operation even if no emitter changed. Exercise all affected
+entry points. Provide distinct passing cases for `on_off` (including a real enabled emission),
+`send_failure` and `send_timeout`. Compare results, errors, persisted state and business
+calls against the base on identical inputs. Check that reporting cannot stall completion.
+Use the existing [budget mechanism](engineering-budgets.md) in `details.engineering.io.checks`:
+
+~~~json
+{"business_io_delta":{"area":"io","unit":"count","min":0,"max":0}}
+~~~
+
+Each executed observation case must exercise a request and use a check with this metric
+in its own `budget.metrics`. Measure the sum of absolute differences
+in business operation counts per input, mode and operation (reads, writes, RPCs, etc.),
+including background work. Exclude only the telemetry delivery itself. Report the measured
+value via `HARNESS_METRICS_FILE`. Inspect the test counters and baseline: the runner verifies
+the bound, but cannot tell what the project measured.
 
 ## Submit the evidence
 
@@ -71,7 +105,8 @@ containing the flagged code. This cannot dismiss compatibility, wire or acceptan
   item. Give versions, actual usage and any inapplicability. Re-evaluate numbering
   against the released contract and compare framework context and existing shared
   fields before adding custom propagation.
-- For a mechanism include existing_alternative and failure_without_change. Compare
+- For a mechanism include existing_alternative and failure_without_change. In observation-only
+  work, also give both for storage and wire changes. Compare
   existing pools, retries, timeouts, queue overload, shutdown, dependency failure
   and measurable delivery cost. Remove layers unsupported by the agreed contract.
 - Use every listed case name. Compare the retained business result on the same
@@ -80,8 +115,10 @@ containing the flagged code. This cannot dismiss compatibility, wire or acceptan
   filtering and mixed batches. Compare first writes and overwrites.
 - For reporting add integer entries, rpc_calls and events per case. Compare enabled
   and disabled behavior and verify types and empty values against registration.
-  Count gaps require an open warning equal to the item's reason. For unreachable
-  storage/reporting cases other than old_data and on_off, use not_applicable with a reason and an independent
+  Count gaps require an open warning equal to the item's reason, except expected losses
+  during deliberate send failure or timeout. Duplicate emissions still need a warning.
+  For unreachable storage/reporting cases other than old_data, on_off, send_failure and send_timeout,
+  use not_applicable with a reason and an independent
   production source object. At least one executed case is required per item.
 - Use a distinct executed test name or assertion marker in the selected current
   review check's stdout/stderr, on a success line such as "test_name ... ok" or
