@@ -125,6 +125,8 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool) -> 
                 and not workflow.stale(state, recover_checks=True)):
             result["action"]["command"] = command(workflow, "verify", "--fresh")
         return result
+    if state.get("mr") and state["stages"]["push"]["status"] == "done":
+        result["remote_ci"] = {"status": "readback_required", "refresh": command(workflow, "mr-status")}
     if not stage:
         result["action"] = {"kind": "finished"}
         return result
@@ -143,6 +145,14 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool) -> 
         from .engineering import AREAS
         result["engineering"] = {"areas": list(AREAS),
                                  "instruction": "Assess details.engineering: reason and final-review checks per area; empty checks need an inapplicability reason. Applicable resource areas need measured budgets. Review can reuse an unchanged intake assessment."}
+    if stage == "review":
+        from . import review_scope
+        scope = review_scope.inventory(workflow.root, state)
+        result["review_scope"] = {"id": scope["id"], "base_sha": scope["base_sha"],
+                                  "changed": scope["changed"], "unscanned_count": scope["unscanned_count"],
+                                  "required": list(scope["items"])[:20], "command": command(workflow, "review-scope")}
+        if state.get("mr"):
+            result["mr"] = state["mr"]
     if stage == "review" and state["workflow"]["target"] != "local":
         result["review_preparation"] = {
             "commit_before_verification": True, "dirty": not vcs.clean(workflow.root),

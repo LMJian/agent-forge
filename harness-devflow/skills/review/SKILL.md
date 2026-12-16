@@ -7,6 +7,11 @@ description: "Review changes for an active Harness task or an explicitly request
 
 Read [the runtime contract](../flow/references/runtime.md) and [review criteria](../../references/review-criteria.md). Run `next` for the selected `review` stage on the owning branch containing all module merges.
 
+Run review-scope for the full diff. For an existing MR start with --mr URL, or
+--target-ref for offline review. Apply [scope and CI checks](../../references/review-scope.md)
+including release evidence for old behavior, counterexamples, previous CI failures
+and title/description drift. Recheck related repositories after a contract change.
+
 Apply [design changes](../../references/design-changes.md): compare the actual diff with the
 accepted design, enumerate interface/storage deltas and verify approval for each material change.
 An unapproved delta blocks completion and delivery even if tests pass. Prepare a concrete proposal

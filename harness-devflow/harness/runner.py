@@ -61,6 +61,9 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
             if stage == "push":
                 from .gates import gate
                 gate(workflow)
+                if state.get("mr"):
+                    require(state["branch"] == state["mr"]["source"],
+                            "The push adapter must be on the reviewed MR source branch")
             if spec["effect"] == "external":
                 nonempty(authorization, "authorization (quote the user's existing authorization)")
             if stage == "deploy":

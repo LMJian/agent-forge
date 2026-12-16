@@ -35,7 +35,11 @@ correction was made and verified, not that the finding was inconvenient.
 Scale defensive code to the actual boundary. Validate untrusted input and required contracts;
 inside trusted code, use established invariants and error handling. Recommend new retries,
 fallbacks, compatibility layers or abstractions only with a concrete failure or requirement.
-Recheck affected findings after a fix instead of restarting every review dimension.
+Recheck affected findings after a fix. Recompute the [complete review scope](review-scope.md)
+when the baseline, data format, consumer or delivery endpoint changes. Check that superseded
+code, fixtures and MR text were removed together. Reopen related findings even if the
+previous round closed them. Review placement of SDK calls, business logic and initialization,
+including startup failure and shutdown, against existing project conventions.
 
 For changed batch/multiple-entity handling, check a mixed result: one item is denied or fails,
 another is valid. Preserve unrelated successful items unless the accepted operation is atomic.

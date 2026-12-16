@@ -100,7 +100,7 @@ class Workflow:
         atomic_json(self.path, state)
 
     def start(self, goal: str, base_ref: str | None = None, *, options: dict | None = None,
-              acceptance: list[str] | None = None) -> dict:
+              acceptance: list[str] | None = None, mr: str | None = None, target_ref: str | None = None) -> dict:
         nonempty(goal, "goal")
         config = self.config
         workflow = resolve_workflow(config, options)
@@ -108,12 +108,20 @@ class Workflow:
             strings(acceptance, "existing-change acceptance")
         else:
             require(acceptance is None, "Acceptance override is only for start-review")
+        from . import mr_checks, review_scope
+        require(not (mr and target_ref), "Select an MR or an offline target ref")
+        remote = mr_checks.begin(self.root, mr) if mr else None
         branch = vcs.branch(self.root)
-        base = base_ref or config["base_ref"] or vcs.head(self.root)
-        nonempty(base, "base_ref")
-        require(not base.startswith("-"), "base_ref cannot start with '-' ")
-        base_sha = vcs.git(self.root, "rev-parse", "--verify", f"{base}^{{commit}}")
-        require(vcs.is_ancestor(self.root, base_sha), "Base must be an ancestor of the current branch")
+        if remote:
+            base, base_sha = remote["target_sha"], remote["base"]
+        elif target_ref:
+            base, base_sha = target_ref, review_scope.baseline(self.root, target_ref)
+        else:
+            base = base_ref or config["base_ref"] or vcs.head(self.root)
+            nonempty(base, "base_ref")
+            require(not base.startswith("-"), "base_ref cannot start with '-' ")
+            base_sha = vcs.git(self.root, "rev-parse", "--verify", f"{base}^{{commit}}")
+            require(vcs.is_ancestor(self.root, base_sha), "Base must be an ancestor of the current branch")
         # Serialize discovery plus creation, including distinct task IDs on the same branch.
         with file_lock(inside(self.root, ".harness/runs/start.lock")):
             require(not self.path.exists(), f"Task {self.task} already exists; use status/next")
@@ -134,6 +142,8 @@ class Workflow:
                      "workflow": workflow, "workflow_overrides": options or {}, "stages": {},
                      "runs": [], "capability_uses": [], "modules": {}, "waves": [], "wave_index": 0,
                      "history": [], "events": []}
+            if remote:
+                state["mr"] = remote
             if workflow["entry"] == "review":
                 state["review_context"] = {"acceptance": acceptance, "base_sha": base_sha,
                                            "scope": "base through HEAD plus staged, unstaged and untracked changes"}
@@ -313,7 +323,8 @@ class Workflow:
             if grant and stage == "review":
                 approval = details["design_changes"].get("approval", {})
                 require(approval.get("actor") == "user", "Review-only contract changes need the actual user's decision")
-                nonempty(approval.get("note"), "design_changes.approval.note (quote the actual decision)")
+                from .review_scope import assert_decision
+                assert_decision(approval.get("note"))
             if grant:
                 report["_contract_approval"] = grant
         if stage in {"interfaces", "implement", "review", "integration", "push", "pr", "release", "deploy"}:
@@ -482,6 +493,9 @@ class Workflow:
     def approve(self, stage: str, actor: str, note: str) -> dict:
         nonempty(actor, "actor")
         nonempty(note, "note (record the user's actual approval)")
+        if stage == "design_approval":
+            from .review_scope import assert_decision
+            assert_decision(note, pinned=True)
         with file_lock(self.lock_path):
             state = self.load()
             self.consistent(state)

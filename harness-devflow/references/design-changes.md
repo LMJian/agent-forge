@@ -4,6 +4,10 @@ Apply this contract before implementation and whenever the proposed solution cha
 to every profile, autonomous work, generated code, adapters and review fixes. An optional workflow
 stage does not make the user's approval optional for the changes below.
 
+Check [compatibility provenance](review-scope.md) before requesting a design decision.
+A temporary API introduced only in related unpublished changes does not establish a
+previously supported contract. Keep undecided items out of accepted requirements.
+
 ## What needs approval
 
 Compare the proposal with the latest **explicitly accepted** scope and design, not only with HEAD

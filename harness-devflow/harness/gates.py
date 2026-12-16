@@ -48,6 +48,9 @@ def check_push(root: Path, lines: str) -> dict:
                     s["stages"]["review"]["status"] == "done"]
         require(matching, f"No review for pushed branch {branch} at {sha}")
         selected = max(matching, key=lambda s: s["updated_at"])
+        if selected.get("mr"):
+            require(remote_ref == "refs/heads/" + selected["mr"]["source"] and fields[3] == selected["mr"]["head"],
+                    "Push must update the reviewed MR branch and previous SHA")
         gate(Workflow(root, selected["task"]))
     return {"status": "pass"}
 

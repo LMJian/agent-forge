@@ -49,6 +49,9 @@ unknown coverage. Runtime completion/delivery gates recheck detected changes and
    profile and endpoint. A Git repository with an initial commit is required. Detached HEAD
    and existing uncommitted changes are supported; preserve user changes.
 6. Start with `start --goal ... --profile ... --assistance ... --target ... --domain ...`.
+   For an existing MR, use --mr URL with start-review or start. For offline inspection
+   pin --target-ref and disclose missing CI. Follow [complete-change review](../../references/review-scope.md).
+
    For an existing diff, use `start-review --goal ... --base <verified-baseline> --acceptance ...`
    instead of inventing intake/plan/implementation history. Use `--target pushed` when the
    user requests only a push; it does not create a PR. See [focused tasks](../../references/focused-tasks.md).

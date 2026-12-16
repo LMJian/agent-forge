@@ -66,9 +66,18 @@ def parser() -> argparse.ArgumentParser:
     add_workflow_flags(start)
     review = commands.add_parser("start-review", help="Review existing changes without manufacturing development history")
     review.add_argument("--goal", required=True)
-    review.add_argument("--base", required=True, help="Explicit review baseline; must be an ancestor")
+    review.add_argument("--base", help="Explicit review baseline; must be an ancestor")
     review.add_argument("--acceptance", action="append", required=True)
     review.add_argument("--target", choices=TARGETS, default="local")
+    for entry in (start, review):
+        entry.add_argument("--target-ref", help="Offline review target ref; use its merge base for the whole diff")
+        entry.add_argument("--mr", help="Existing Codebase MR or GitHub PR URL. Read target, description and CI")
+    commands.add_parser("review-scope", help="Inspect risks and required evidence across the full diff")
+    trace = commands.add_parser("review-origin", help="Trace a production symbol against the pinned review base")
+    trace.add_argument("--path", required=True)
+    trace.add_argument("--symbol", required=True)
+    trace.add_argument("--owner", help="Required IDL request, message or service name")
+    commands.add_parser("mr-status", help="Read back checks at the current remote MR commit, without pushing")
     context = commands.add_parser("context", help="Read stage-specific references without advancing state")
     context.add_argument("--all", action="store_true", dest="all_inputs")
     context.add_argument("--module")
@@ -244,11 +253,21 @@ def execute(args: argparse.Namespace) -> dict:
     w = Workflow(root, args.task)
     cmd = args.command
     if cmd == "start":
-        return w.start(args.goal, args.base, options=selected_options(args))
+        return w.start(args.goal, args.base, options=selected_options(args), mr=args.mr, target_ref=args.target_ref)
     if cmd == "start-review":
+        require(args.base or args.mr or args.target_ref, "Specify --base, --target-ref, or --mr")
         return w.start(args.goal, args.base, options={"entry": "review", "profile": "light", "target": args.target,
                        "stages": {name: False for name in ("design", "design_audit", "test_design", "design_approval", "interfaces")}},
-                       acceptance=args.acceptance)
+                       acceptance=args.acceptance, mr=args.mr, target_ref=args.target_ref)
+    if cmd in ("review-scope", "mr-status", "review-origin"):
+        from . import mr_checks, review_scope
+        state = w.load(active=False)
+        if cmd == "review-origin":
+            return review_scope.origin(root, state["base_sha"], args.path, args.symbol, args.owner)
+        if cmd == "mr-status":
+            require(state.get("mr"), "No MR linked; start with --mr URL")
+            return mr_checks.readback(root, state)
+        return review_scope.inventory(root, state)
     if cmd == "context":
         from .context import references
         return {"inputs": references(w, w.load(), all_inputs=args.all_inputs, module=args.module)}
@@ -408,6 +427,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = execute(args)
         print(json.dumps(result, indent=2, ensure_ascii=False))
+        if args.command == "mr-status" and result["status"] != "passed":
+            return 1
         if args.command == "design-check" and result.get("status") == "blocked":
             return 2
         return 1 if result.get("status") in {"failed", "unresolved", "needs_configuration"} else 0

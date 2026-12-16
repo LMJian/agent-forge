@@ -4,6 +4,9 @@ All commands below follow `python3 <plugin>/scripts/harness.py --repo <checkout>
 
 ## Review an existing diff
 
+For an MR use --mr URL in place of --base. For offline review of the whole
+branch use --target-ref. See [scope and CI evidence](review-scope.md).
+
 Configure real project review checks with `init` and `.harness/project.json`. Determine the
 intended baseline and acceptance from the user's request and actual code, then:
 

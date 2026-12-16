@@ -104,4 +104,7 @@ def validate(workflow, state, report, scan):
                     r["epoch"] == state["stages"]["review"]["epoch"] and r["status"] == "passed"]
             require(runs, f"{area}.{scenario}: no successful current review receipt for {check}")
             artifacts.append(anchor(workflow, case.get("test"), f"{area}.{scenario}.test", files=files))
+    from . import mr_checks, review_scope
+    artifacts.extend(review_scope.validate(workflow, state, report))
+    mr_checks.validate(workflow.root, state, report)
     return list(dict.fromkeys(artifacts))
