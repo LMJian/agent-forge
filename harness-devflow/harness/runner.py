@@ -147,7 +147,7 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
                        HARNESS_TASK=workflow.task, HARNESS_STAGE=stage,
                        HARNESS_IDEMPOTENCY_KEY=token)
     if stage == "push" and execution["command"] == "builtin":
-        from .reuse import PUSH_VARS
+        from .gates import PUSH_VARS
         environment["HARNESS_PUSH_ENV"] = json.dumps({k: environment[k] for k in PUSH_VARS if k in environment})
     if kind == "check" and "budget" in spec:
         environment["HARNESS_METRICS_FILE"] = str(directory / "metrics.json")

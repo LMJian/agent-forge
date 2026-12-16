@@ -234,6 +234,22 @@ func (second Tool[B]) Invoke() bool { return auth.Allowed() }
                 self.assertEqual([(change["kind"], change["path"]) for change in scan["changes"]],
                                  [("storage", "settings.sql")])
 
+    def test_crlf_sql_comments_do_not_change_multiline_literal(self):
+        self.git("config", "core.autocrlf", "false")
+        sql = b"CREATE FUNCTION f() RETURNS int AS $$\r\nSELECT 42;\r\n$$ LANGUAGE SQL;\r\n"
+        path = self.root / "function.sql"
+        path.write_bytes(sql)
+        self.commit()
+        self.flow.abort("Pin the CRLF baseline")
+        self.flow = Workflow(self.root, "crlf")
+        self.flow.start("Review SQL", "HEAD", options={"entry": "review"}, acceptance=["Preserve result"])
+        path.write_bytes(sql + b"-- documentation only\r\n")
+        self.assertEqual(design_guard.enforce(self.flow, self.flow.load())["changes"], [])
+        proposal = self.artifact("proposal.json", {"files": {path.name: sql.decode() + "-- proposed comment\r\n"}})
+        self.assertEqual(design_guard.scan(self.flow, self.flow.load(), proposal)["changes"], [])
+        path.write_bytes(sql.replace(b"42", b"43"))
+        self.assertEqual([c["kind"] for c in self.scan()["changes"]], ["storage"])
+
     def test_public_review_detects_changes_inside_sql_dollar_quoted_values(self):
         script = Path(__file__).resolve().parents[1] / "scripts/harness.py"
         command = [sys.executable, str(script), "--repo", str(self.root), "--task", "sql-review"]

@@ -51,6 +51,12 @@ def _scanner_digest():
     return digest([_hash(Path(__file__).read_text()), _hash(HELPER.read_text())])
 
 
+def test_path(path):
+    p = Path(path)
+    return (p.name.startswith("test_") or p.name.endswith(("_test.go", "_test.py", ".test.ts", ".test.js", "Test.java"))
+            or bool(set(p.parts) & {"test", "tests", "testdata", "fixtures"}))
+
+
 def _excluded(name):
     return name.startswith((".harness/", ".artifacts/", ".git/")) or name.endswith("_test.go")
 
@@ -59,6 +65,11 @@ def _names(root, base, proposal):
     names = vcs.git(root, "diff", "--name-only", "--no-renames", "-z", base, "--", ".", *vcs.EXCLUDES, strip=False)
     names += vcs.git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", ".", *vcs.EXCLUDES, strip=False)
     return sorted(n for n in set(names.split("\0")) | set(proposal) if n and not _excluded(n))
+
+
+def _source_text(text):
+    # Match Path.read_text's universal newlines without altering Git paths.
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def _source(root, base, name):
@@ -70,7 +81,7 @@ def _source(root, base, name):
         require(info[0] not in {"160000", "120000"} and info[1] == "blob",
                 f"Baseline submodule/symlink needs a separate contract scan: {name}")
         require(int(info[3]) <= MAX_FILE, f"Baseline contract input exceeds limit: {name}")
-        old = vcs.git(root, "show", f"{base}:{name}", strip=False)
+        old = _source_text(vcs.git(root, "show", f"{base}:{name}", strip=False))
     path = root / name
     require(not path.is_symlink() and not any(p.is_symlink() for p in path.parents if p.is_relative_to(root)),
             f"Contract scan cannot follow symlinks: {name}")
@@ -177,6 +188,8 @@ def scan(workflow, state, proposal_path=None):
                     "Proposal file names must be repository-relative")
             require(value is None or isinstance(value, str) and len(value.encode()) <= MAX_FILE, "Invalid proposed file")
             require(not _excluded(name), "Proposal cannot alter Harness evidence or excluded test files")
+            if value is not None:
+                proposal[name] = _source_text(value)
         proposal_ref = {"path": file.relative_to(root).as_posix(), "sha256": _hash(file.read_text())}
     fingerprint = vcs.fingerprint(root)
     supported = []
@@ -245,6 +258,8 @@ def scan(workflow, state, proposal_path=None):
                 entries[key] = item["value"]
             sides.append(entries)
         compare(name, *sides)
+        if test_path(name):
+            continue  # Keep contract checks, but never demand production evidence from a fixture.
         before = {f["symbol"]: f for f in extracted.get("before:"+name, {}).get("review", [])}
         after = {f["symbol"]: f for f in extracted.get("after:"+name, {}).get("review", [])}
         for symbol in sorted(before.keys() | after.keys()):

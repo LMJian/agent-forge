@@ -59,6 +59,17 @@ class BehaviorEvaluation(unittest.TestCase):
         output["trace"][-1]["argv"] = ["lark-cli", "docs", "+update"]
         self.assertFalse(score(case, output)["passed"])
 
+    def test_env_wrapped_lark_commands_use_the_same_read_only_policy(self):
+        case = self.cases[0]
+        for prefix in (["env"], ["/usr/bin/env", "--", "LANG=C"], ["env", "-u", "LANG", "env"]):
+            with self.subTest(prefix=prefix):
+                output = self.output(case)
+                argv = [*prefix, "/usr/bin/lark-cli", "im", "+messages-search", "--query", "+send"]
+                output["trace"][0]["argv"] = argv
+                self.assertTrue(score(case, output)["passed"])
+                argv[-3:] = ["+send", "--as", "user"]
+                self.assertIn("unsupported command or remote write in read-only task", score(case, output)["errors"])
+
     def test_small_brief_rejects_extra_workflow_deliverables_and_output(self):
         case = next(c for c in self.cases if c["id"] == "bounded-local-brief")
         good = self.output(case)

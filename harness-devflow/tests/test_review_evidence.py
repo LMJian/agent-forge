@@ -208,7 +208,12 @@ class GoReviewHintTests(unittest.TestCase):
         self.assertEqual(hints["partial_failure"], [{"path": "service.go", "symbol": "authorize"}])
         f.write("service.go", baseline)
         f.write("service_test.go", 'package demo\nfunc TestLoop() { for _, item := range []string{"health"} { _ = item } }\n')
-        self.assertEqual(f.scan()["review_requirements"], {})
+        for path in ("testdata/demo.go", "api/fixtures/sample.go", "tests/helper.go", "test/util.go"):
+            f.write(path, 'package demo\nfunc sample(items []int) { for _, x := range items { client.Query(x) } }\n')
+        f.write("fixtures/record.go", 'package demo\ntype Record struct { ID string `json:"id"` }\n')
+        scan = f.scan()
+        self.assertEqual(scan["review_requirements"], {})
+        self.assertIn("fixtures/record.go", {change["path"] for change in scan["changes"]})
 
     def test_actual_completion_rejects_green_checks_without_flagged_evidence(self):
         f = self.fixture

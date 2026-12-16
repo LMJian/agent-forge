@@ -27,8 +27,8 @@ def main():
     destinations = git("remote", "get-url", "--push", "--all", args.remote).splitlines()
     if not destinations:
         raise ValueError("Remote has no push destination")
-    # A concurrent commit must never change the source of the push.
-    git("push", "--no-follow-tags", args.remote, f"{request['head']}:{ref}", timeout=180)
+    # Force revision parsing even if a branch or tag is named after the SHA.
+    git("push", "--no-follow-tags", args.remote, f"{request['head']}^{{commit}}:{ref}", timeout=180)
     # A named remote's fetch URL may differ from its push URLs. Verify every
     # destination that Git actually pushes to, including pushInsteadOf rewrites.
     for destination in destinations:
@@ -37,9 +37,13 @@ def main():
             raise ValueError("Push returned but a push destination's branch does not match the reviewed commit; reconcile before retrying")
     # A literal commit refspec cannot use -u. Match its settings even if the
     # remote has a custom fetch mapping or does not fetch this branch.
-    git("config", "--local", "--replace-all", f"branch.{request['branch']}.remote", args.remote)
-    git("config", "--local", "--replace-all", f"branch.{request['branch']}.merge", ref)
-    print(json.dumps({"schema_version": 1, "status": "pass", "summary": "Reviewed branch pushed",
+    summary = "Reviewed branch pushed"
+    try:
+        git("config", "--local", "--replace-all", f"branch.{request['branch']}.remote", args.remote)
+        git("config", "--local", "--replace-all", f"branch.{request['branch']}.merge", ref)
+    except (OSError, subprocess.SubprocessError) as error:
+        summary += f". Remote verified, but local upstream setup failed: {error}"
+    print(json.dumps({"schema_version": 1, "status": "pass", "summary": summary,
                       "remote": args.remote, "head": request["head"], "remote_head": request["head"], "ref": ref}))
 
 

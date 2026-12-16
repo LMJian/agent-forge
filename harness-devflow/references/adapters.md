@@ -98,7 +98,9 @@ implement honest observation, version pinning, timeout handling and reconciliati
 The bundled Git adapter checks the current branch and HEAD before pushing the reviewed
 commit to the same branch name. It disables automatic tag following and verifies each
 push URL before setting the upstream. If verification fails, inspect every destination
-before retrying because a remote may already have accepted the commit.
+before retrying because a remote may already have accepted the commit. If only the
+local upstream setup fails, the adapter reports a successful push with a warning.
+Check the local tracking configuration without repeating the push.
 
 ## Implement a new adapter
 

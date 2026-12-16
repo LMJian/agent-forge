@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 from . import check_scope, git
-from .design_guard import _source, MAX_TOTAL
+from .design_guard import _source, MAX_TOTAL, test_path
 from .model import HarnessError, digest, nonempty, require
 from .storage import inside, read_json
 
@@ -35,12 +35,6 @@ EXPECT = {"compatibility": ["legacy_input"], "mechanism": ["failure_isolation"],
 def protects_existing(text):
     return bool(COMPAT_HINT.search(text) or RELEASE_CLAIM.search(text)) and not re.search(
         r"(?:删除|移除|无需|不再|remove|drop).{0,16}(?:兼容|旧协议|legacy|compat)", text, re.I)
-
-
-def test_path(path):
-    p = Path(path)
-    return (p.name.startswith("test_") or p.name.endswith(("_test.go", "_test.py", ".test.ts", ".test.js", "Test.java"))
-            or bool(set(p.parts) & {"test", "tests", "testdata", "fixtures"}))
 
 
 def baseline(root, ref):

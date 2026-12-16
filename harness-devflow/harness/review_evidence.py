@@ -4,7 +4,7 @@ Checks completeness, source/test boundaries and real current check receipts. Thi
 does not infer arbitrary business semantics or certify that a test oracle is right.
 """
 from .model import nonempty, require
-from .review_scope import test_path
+from .design_guard import test_path
 from .storage import inside
 
 

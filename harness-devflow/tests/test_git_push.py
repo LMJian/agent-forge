@@ -61,6 +61,24 @@ class PushDestinationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assert_head(self.fetch, self.old)
 
+    def test_tag_named_after_reviewed_sha_cannot_redirect_push(self):
+        self.git("commit", "--allow-empty", "-m", "Unreviewed")
+        self.git("tag", self.head, "HEAD")
+        self.git("update-ref", "refs/heads/feature/push", self.head)
+        result = self.push()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_head(self.fetch, self.head)
+
+    def test_upstream_lock_does_not_turn_verified_push_into_failure(self):
+        (self.work / ".git/config.lock").touch()
+        result = self.push()
+        self.assert_head(self.fetch, self.head)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        response = json.loads(result.stdout)
+        self.assertEqual(response["status"], "pass")
+        self.assertEqual(response["remote_head"], self.head)
+        self.assertIn("upstream", response["summary"])
+
     def test_push_ignores_automatic_tags_and_sets_branch_upstream(self):
         self.git("config", "push.followTags", "true")
         self.git("config", "remote.fixture.fetch", "+refs/heads/*:refs/remotes/custom/*")

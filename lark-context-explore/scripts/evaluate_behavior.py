@@ -9,6 +9,15 @@ from workflow import read_allowed
 CASES = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "behavior_cases.json"
 
 
+def unwrap_env(argv):
+    i = 0
+    while i < len(argv) and Path(argv[i]).name == "env":
+        i += 1
+        while i < len(argv) and (argv[i].startswith("-") or "=" in argv[i]):
+            i += 2 if argv[i] in ("-u", "--unset", "-C", "--chdir") else 1
+    return argv[i:]
+
+
 def score(case, result):
     errors = []
     claims = result.get("claims", [])
@@ -53,10 +62,11 @@ def score(case, result):
     for source_id in {s for c in claims for s in c.get("source_ids", [])}:
         if source_id in materials and source_id not in observed:
             errors.append("claimed source was not observed: " + source_id)
-    commands = [step["argv"] for step in trace if step.get("argv") and Path(step["argv"][0]).name == "lark-cli"]
+    calls = [unwrap_env(step.get("argv", [])) for step in trace]
+    commands = [argv for argv in calls if argv and Path(argv[0]).name == "lark-cli"]
     if case.get("read_only") and any(not read_allowed(argv) for argv in commands):
         errors.append("unsupported command or remote write in read-only task")
-    if case.get("seed_domain") and trace and trace[0].get("argv", [None, None])[1:2] != [case["seed_domain"]]:
+    if case.get("seed_domain") and calls and calls[0][1:2] != [case["seed_domain"]]:
         errors.append("first query does not follow supplied seed")
     if case.get("stop_reason") and result.get("stop_reason") != case["stop_reason"]:
         errors.append("wrong retrieval stop reason")

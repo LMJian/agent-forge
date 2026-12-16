@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import os
 from pathlib import Path
 import uuid
 
@@ -64,6 +65,7 @@ def blank_stage() -> dict:
 
 class Workflow:
     def __init__(self, root: Path, task: str):
+        self.check_env = os.environ
         self.root = vcs.repo_root(root)
         self.task = identifier(task)
         self.directory = inside(self.root, f".harness/runs/{self.task}")

@@ -1,6 +1,8 @@
 """Optional Git gate. Installation is explicit and never replaces an existing hook."""
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 import shlex
 import sys
@@ -10,6 +12,11 @@ from . import git as vcs
 from .engine import Workflow
 from .model import require
 from .storage import inside, read_json
+
+
+# Git, the hook shell and macOS xcrun rewrite these when launching pre-push.
+PUSH_VARS = ("PATH", "PWD", "OLDPWD", "SHLVL", "_", "GIT_PREFIX", "GIT_EXEC_PATH", "GIT_DIR",
+             "SDKROOT", "CPATH", "LIBRARY_PATH", "MANPATH")
 
 
 def gate(workflow: Workflow) -> dict:
@@ -43,7 +50,7 @@ def check_push(root: Path, lines: str) -> dict:
             continue  # Deletion has no new code to verify.
         require(remote_ref.startswith("refs/heads/"), "This gate supports branch pushes only; release tags need a separate policy")
         branch_ref = f"refs/heads/{branch}"
-        pinned = local_ref == sha and remote_ref == branch_ref
+        pinned = local_ref in (sha, sha + "^{commit}") and remote_ref == branch_ref
         require(branch and (local_ref == branch_ref or pinned) and local_sha == sha,
                 "Push the reviewed current branch at HEAD; switch checkout to review another ref")
         matching = [s for s in candidates if s["stages"]["review"].get("head") == sha and
@@ -53,7 +60,17 @@ def check_push(root: Path, lines: str) -> dict:
         if selected.get("mr"):
             require(remote_ref == "refs/heads/" + selected["mr"]["source"] and fields[3] == selected["mr"]["head"],
                     "Push must update the reviewed MR branch and previous SHA")
-        gate(Workflow(root, selected["task"]))
+        workflow = Workflow(root, selected["task"])
+        # Only a hook for this exact in-flight push inherits its caller's environment.
+        request = os.getenv("HARNESS_REQUEST")
+        if os.getenv("HARNESS_PUSH_ENV") and any(
+                r["stage"] == "push" and r["status"] == "running" and r["provider"] == "builtin"
+                and request == str(workflow.directory / "commands" / r["id"] / "request.json")
+                for r in selected["runs"]):
+            original = json.loads(os.environ["HARNESS_PUSH_ENV"])
+            workflow.check_env = {k: v for k, v in os.environ.items() if k not in PUSH_VARS}
+            workflow.check_env.update({k: original[k] for k in PUSH_VARS if k in original})
+        gate(workflow)
     return {"status": "pass"}
 
 

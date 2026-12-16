@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import hashlib
-import json
-import os
 from pathlib import Path
 import platform
 import shutil
@@ -17,24 +15,6 @@ from .model import HarnessError, digest, require, now
 from .storage import file_lock, inside, verify_snapshots
 
 
-# Git, the hook shell and macOS xcrun rewrite these when launching pre-push.
-# Carry only the affected variables for this subprocess, never in a receipt.
-PUSH_VARS = ("PATH", "PWD", "OLDPWD", "SHLVL", "_", "GIT_PREFIX", "GIT_EXEC_PATH", "GIT_DIR",
-             "SDKROOT", "CPATH", "LIBRARY_PATH", "MANPATH")
-
-
-def check_environment():
-    environment = {k: v for k, v in os.environ.items() if not k.startswith("HARNESS_")}
-    if os.getenv("HARNESS_STAGE") == "push" and "HARNESS_PUSH_ENV" in os.environ and "GIT_EXEC_PATH" in os.environ:
-        original = json.loads(os.environ["HARNESS_PUSH_ENV"])
-        for key in PUSH_VARS:
-            if key in original:
-                environment[key] = original[key]
-            else:
-                environment.pop(key, None)
-    return environment
-
-
 def inputs(workflow, state: dict, spec: dict, cwd: Path, *, scope=None) -> dict | None:
     policy = spec.get("reuse")
     if policy is None:
@@ -43,7 +23,7 @@ def inputs(workflow, state: dict, spec: dict, cwd: Path, *, scope=None) -> dict 
             "Reusable checks require builtin local execution; native environments need fresh checks")
     executable = spec["argv"][0].replace("{repo}", str(workflow.root)).replace(
         "{plugin_root}", str(Path(__file__).resolve().parent.parent))
-    environment = check_environment()
+    environment = {k: v for k, v in workflow.check_env.items() if not k.startswith("HARNESS_")}
     resolved = (cwd / executable).resolve() if "/" in executable else shutil.which(executable, path=environment.get("PATH"))
     require(resolved and Path(resolved).is_file(), "Cannot fingerprint check executable")
     files = []

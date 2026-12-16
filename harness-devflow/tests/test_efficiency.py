@@ -1,4 +1,5 @@
 """Existing-change delivery, conservative receipt reuse and scoped context with real Git."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -148,6 +149,23 @@ class ExistingChangesTests(RepoCase):
         Path(receipt["stderr"]).write_text("tampered check log")
         with self.assertRaisesRegex(HarnessError, "Artifact changed"):
             reuse(self.flow, "unit", receipt["id"])
+
+    def test_inherited_push_environment_cannot_mask_real_path_changes(self):
+        self.start_review()
+        receipt = self.check()
+        self.finish_review()
+        stale = json.dumps({k: os.environ[k] for k in gates.PUSH_VARS if k in os.environ})
+        with patch.dict(os.environ, HARNESS_STAGE="push", HARNESS_PUSH_ENV=stale,
+                        GIT_EXEC_PATH=self.git("--exec-path"), PATH=os.environ["PATH"] + os.pathsep + str(self.root)):
+            with self.assertRaisesRegex(HarnessError, "environment"):
+                gates.gate(self.flow)
+            sha = vcs.head(self.root)
+            with self.assertRaisesRegex(HarnessError, "environment"):
+                gates.check_push(self.root, f"refs/heads/feature/example {sha} refs/heads/feature/example {sha}")
+            self.flow.reopen("review", "Check the changed environment")
+            self.cli("next")
+            with self.assertRaisesRegex(HarnessError, "environment"):
+                reuse(self.flow, "unit", receipt["id"])
 
     def test_reuse_does_not_renew_expiry_or_hide_changed_inputs_at_delivery(self):
         from datetime import datetime, timedelta, timezone
