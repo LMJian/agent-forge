@@ -21,14 +21,14 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 def validate_response(response: object, stage: str) -> dict:
     require(isinstance(response, dict) and response.get("schema_version") == 1,
             "Adapter stdout must be one JSON object with schema_version=1")
-    require(response.get("status") in {"pass", "pending", "fail"}, "Invalid adapter status")
+    require(response.get("status") in ("pass", "pending", "fail"), "Invalid adapter status")
     nonempty(response.get("summary"), "adapter.summary")
     if response["status"] == "pass":
         if stage == "pr":
             nonempty(response.get("url"), "adapter.url")
             nonempty(response.get("external_id"), "adapter.external_id")
         if stage == "monitor":
-            require(response.get("state") in {"open", "merged", "closed"}, "Invalid PR state")
+            require(response.get("state") in ("open", "merged", "closed"), "Invalid PR state")
         if stage == "deploy":
             nonempty(response.get("deployment_id"), "adapter.deployment_id")
     return response
@@ -178,6 +178,8 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
                       timeout=spec.get("timeout_seconds", state["config"]["check_timeout_seconds"]),
                       directory=directory, on_spawn=on_spawn, expand=expand))
         if result["timed_out"]:
+            # The bridge may have finished while the command it launched timed out.
+            result["outcome"] = "unknown"
             result["error"] = "Command timed out; inspect external effects before retrying"
         if result["exit_code"] != 0 and not result["error"]:
             result["error"] = f"Command exited with code {result['exit_code']}"
@@ -198,18 +200,18 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
                 result["error"] = result["error"] or analysis["coverage"]["reason"]
             elif any(f["severity"] == "blocker" for f in analysis["findings"]):
                 result["error"] = result["error"] or "Static findings contain unresolved blockers"
-        if kind == "adapter" and result["exit_code"] == 0:
+        if kind == "adapter" and not result["error"]:
             require((directory / "stdout.log").stat().st_size <= MAX_RESPONSE_BYTES,
                     "Adapter response exceeds 1 MiB; put diagnostics on stderr")
             result["response"] = validate_response(json.loads((directory / "stdout.log").read_text()), stage)
             if result["response"]["status"] == "fail":
                 result["error"] = result["response"]["summary"]
-        if kind == "capability" and result["exit_code"] == 0:
+        if kind == "capability" and not result["error"]:
             require((directory / "stdout.log").stat().st_size <= MAX_RESPONSE_BYTES, "Collector output exceeds 1 MiB; narrow its scope")
             result["response"] = json.loads((directory / "stdout.log").read_text())
             require(isinstance(result["response"], dict) and result["response"].get("schema_version") == "brownfield-recon-evidence-v1",
                     "Collector did not return the expected evidence schema")
-    except (OSError, ValueError, HarnessError) as error:
+    except (OSError, ValueError, RecursionError, HarnessError) as error:
         result["error"] = str(error)
     except KeyboardInterrupt:
         result["error"] = "Interrupted; inspect command logs and external state before retrying"

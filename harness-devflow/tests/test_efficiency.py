@@ -219,6 +219,19 @@ class ExistingChangesTests(RepoCase):
                 self.assertNotEqual(vcs.fingerprint(self.root), before)
                 path.unlink()
 
+    def test_code_fingerprint_detects_staged_edits_hidden_by_the_worktree(self):
+        file = self.root / "base.py"
+        original = file.read_text()
+        prior = vcs.fingerprint(self.root)
+        for value in (2, 3):
+            file.write_text(f"def value():\n    return {value}\n")
+            self.git("add", "base.py")
+            file.write_text(original)
+            self.assertEqual(self.git("diff", "HEAD"), "")
+            current = vcs.fingerprint(self.root)
+            self.assertNotEqual(current, prior)
+            prior = current
+
     def test_remote_review_packet_prepares_commit_before_final_verification(self):
         self.write("note.txt", "Review this existing change\n")
         self.start_review("pushed")

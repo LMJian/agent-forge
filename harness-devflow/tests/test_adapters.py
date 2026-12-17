@@ -45,6 +45,14 @@ class AdapterTests(RepoCase):
         with self.assertRaises(HarnessError):
             self.flow.complete("interfaces", str(self.report("interfaces", adapter_run=receipt["id"])))
 
+    def test_invalid_json_field_type_does_not_leave_a_running_command(self):
+        self.set_adapter('print(\'{"schema_version":1,"status":[],"summary":"invalid"}\')')
+        self.at_interfaces()
+        receipt = runner.run(self.flow, "adapter", "interfaces")
+        self.assertEqual(receipt["status"], "failed")
+        self.assertIn("Invalid adapter status", receipt["error"])
+        self.assertEqual(self.flow.load()["runs"][-1]["status"], "failed")
+
     def test_timeout_is_real_failure_with_recorded_logs(self):
         self.set_adapter('import time; print("starting", flush=True); time.sleep(30)', timeout=1)
         self.at_interfaces()
@@ -142,14 +150,34 @@ class AdapterTests(RepoCase):
 
 
 class GitHubContractTests(RepoCase):
+    def test_monitor_rejects_a_different_repository_even_for_the_same_number_and_head(self):
+        prior = {"external_id": "7", "url": "https://example.test/owner/repo/pull/7"}
+        request = {"stage": "monitor", "head": "abc", "prior_results": [prior]}
+        response = {"number": 7, "url": prior["url"], "headRefOid": "abc", "state": "MERGED"}
+        with patch.object(github, "call", return_value=response):
+            self.assertEqual(github.process(request, argparse.Namespace(repo="owner/repo"))["status"], "pass")
+            response["url"] = "https://example.test/other/repo/pull/7"
+            with self.assertRaisesRegex(ValueError, "recorded PR"):
+                github.process(request, argparse.Namespace(repo="other/repo"))
+
+    def test_same_branch_and_head_in_a_fork_does_not_identify_the_reviewed_pr(self):
+        request = {"stage": "pr", "branch": "feature/example", "head": "abc"}
+        args = argparse.Namespace(repo="owner/repo", base="main", body_file="unused", title_file="unused")
+        fork = {"number": 7, "url": "https://example.test/pr/7", "headRefOid": "abc", "isCrossRepository": True}
+        with patch.object(github, "call", return_value=[fork]) as api, self.assertRaisesRegex(ValueError, "fork"):
+            github.process(request, args)
+        self.assertEqual(api.call_count, 1)
+
     def test_existing_pr_is_reused_without_create(self):
         request = {"stage": "pr", "branch": "feature/example", "head": "abc"}
         args = argparse.Namespace(repo="owner/repo", base="main", body_file="unused", title_file="unused")
-        with patch.object(github, "call", return_value=[{"number": 7, "url": "https://example.test/pr/7", "headRefOid": "abc"}]) as api:
+        pr = {"number": 7, "url": "https://example.test/pr/7", "headRefOid": "abc", "isCrossRepository": False}
+        with patch.object(github, "call", return_value=[pr]) as api:
             result = github.process(request, args)
         self.assertEqual(result["external_id"], "7")
         self.assertEqual(api.call_count, 1)
         self.assertNotIn("create", api.call_args.args)
+        self.assertIn("isCrossRepository", api.call_args.args[api.call_args.args.index("--json") + 1])
 
     def test_remote_head_mismatch_is_not_silently_accepted(self):
         request = {"stage": "pr", "branch": "feature/example", "head": "abc"}

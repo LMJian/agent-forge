@@ -201,6 +201,15 @@ class PortableExecutionTests(RepoCase):
             self.flow.configure_flow({"target": "pr"}, "Cannot hide unresolved execution")
         self.assertEqual(runner.reconcile(self.flow, receipt["id"], "Host confirmed the command was denied and never ran")["status"], "failed")
 
+    def test_completed_bridge_with_timed_out_command_requires_reconciliation(self):
+        self.host(bridge=BRIDGE.replace('"timed_out": False', '"timed_out": True'))
+        self.ready()
+        _, receipt = self.implement_module()
+        self.assertTrue(receipt["timed_out"])
+        self.assertEqual(receipt["status"], "unresolved")
+        with self.assertRaisesRegex(HarnessError, "unresolved"):
+            runner.run(self.flow, "check", "unit", module="core")
+
     def test_native_bridge_wrong_request_id_is_not_trusted(self):
         self.host(bridge='print(\'{"schema_version":1,"request_id":"wrong","outcome":"completed","exit_code":0,"timed_out":false,"stdout":"","stderr":""}\')\n')
         self.ready()

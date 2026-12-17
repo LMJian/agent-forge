@@ -26,6 +26,8 @@ class DeepSeekSyncTests(unittest.TestCase):
     def install_fixture(self, fixture):
         environment = {
             **os.environ,
+            "HOME": str(fixture),
+            "DSH_HOME": str(fixture / ".dsh"),
             "DSH_SKILLS_DIR": str(fixture / "skills"),
             "DSH_AGENTS_DIR": str(fixture / "agents"),
             "CODEX_HOME": str(fixture / "codex"),
@@ -34,6 +36,51 @@ class DeepSeekSyncTests(unittest.TestCase):
         script = str(REPO / "scripts/sync-deepseek.sh")
         subprocess.run([script], check=True, env=environment, capture_output=True)
         return script, environment
+
+    def test_check_distinguishes_current_checkout_from_stale_or_broken_plugin_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            script, environment = self.install_fixture(fixture)
+            profiles = fixture / "custom-home/profiles"
+            environment["DSH_HOME"] = str(profiles.parent)
+            for name, target in (("a", REPO / "harness-devflow/dsh"), ("b", fixture / "missing"),
+                                 ("c", fixture / "other-checkout")):
+                link = profiles / name / "node_modules/@local/harness-devflow-dsh"
+                link.parent.mkdir(parents=True)
+                link.symlink_to(target)
+            (fixture / "other-checkout").mkdir()
+            result = subprocess.run([script, "--check"], env=environment, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(result.stdout.count("[已安装]"), 1)
+            self.assertEqual(result.stdout.count("[链接异常]"), 2)
+            self.assertFalse((fixture / "backups").exists())
+
+    def test_sync_and_check_ignore_python_caches_and_os_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = Path(directory)
+            _, environment = self.install_fixture(fixture)
+            checkout = fixture / "checkout"
+            for name in ("brownfield-recon", "lark-context-explore", "server-tech-design", "codex-agent-rules"):
+                shutil.copytree(REPO / name, checkout / name)
+            script = checkout / "scripts/sync-deepseek.sh"
+            script.parent.mkdir()
+            shutil.copy2(REPO / "scripts/sync-deepseek.sh", script)
+            source = checkout / "brownfield-recon"
+            installed = fixture / "skills/brownfield-recon"
+            (source / "SKILL.md").write_text("new version")
+            cache = Path("scripts/__pycache__/local.pyc")
+            (source / cache).parent.mkdir(exist_ok=True)
+            (source / cache).write_bytes(b"local bytecode")
+            (source / ".DS_Store").touch()
+            subprocess.run([script], check=True, env=environment, capture_output=True)
+            self.assertEqual((installed / "SKILL.md").read_text(), "new version")
+            self.assertFalse((installed / cache).exists())
+            self.assertFalse((installed / ".DS_Store").exists())
+            (installed / cache).parent.mkdir(exist_ok=True)
+            (installed / cache).write_bytes(b"host bytecode")
+            subprocess.run([script, "--check"], check=True, env=environment, capture_output=True)
+            subprocess.run([script], check=True, env=environment, capture_output=True)
+            self.assertEqual((installed / cache).read_bytes(), b"host bytecode")
 
     def test_sync_only_copies_current_skills_and_preserves_existing_local_copy(self):
         with tempfile.TemporaryDirectory() as directory:

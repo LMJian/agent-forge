@@ -332,8 +332,10 @@ class ExecutionTests(RepoCase):
 
     def test_missing_check_receipt_never_passes(self):
         self.to_review()
+        with self.assertRaisesRegex(HarnessError, "Missing required checks: .*unit"):
+            self.flow.complete("review", str(self.report("review", checks=[])))
         with self.assertRaises(HarnessError):
-            self.flow.complete("review", str(self.report("review", checks=["invented"])) )
+            self.flow.complete("review", str(self.report("review", checks=["invented"])))
 
     def test_expired_review_blocks_push(self):
         self.finish_review()

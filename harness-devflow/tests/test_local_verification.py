@@ -7,7 +7,7 @@ import sys
 from unittest import skipUnless
 from unittest.mock import patch
 
-from harness import check_scope, runner
+from harness import check_scope, reuse, runner
 from harness.engine import Workflow
 from harness.model import HarnessError, validate_config
 from harness.storage import atomic_json, read_json
@@ -147,14 +147,19 @@ class LocalVerificationTests(RepoCase):
             self.assertEqual(read_json(handoff)["diagnostics"], diagnostic)
 
             semantic = {"severity": "suggestion", "path": "base.py", "line": 2, "message": "Assertion"}
-            body = self.body("review", findings=[semantic])
-            rejected = self.cli("submit", "--result", str(body), expected=2)
-            self.assertIn("Check scope changed after execution", rejected["error"])
+            # The staged edit invalidates the fingerprint before submission
+            # reaches the independent scope check. Assert both safeguards.
+            state = self.flow.load()
+            stale = next(r for r in state["runs"] if r["id"] == old_receipt)
+            with self.assertRaisesRegex(HarnessError, "Check scope changed after execution"):
+                reuse.validate_receipt(self.flow, state, stale)
+            rejected = self.cli("submit", "--result", str(self.body("review", findings=[semantic], checks=[old_receipt])), expected=2)
+            self.assertIn(f"Stale check receipt: {old_receipt}", rejected["error"])
             refreshed = self.cli("verify", "--fresh")
             receipt = refreshed["checks"][0]
             self.assertNotEqual(receipt["id"], old_receipt)
             self.assertEqual(receipt["scope"]["targets"], ["core", "test"])
-            self.cli("submit", "--result", str(body))
+            self.cli("submit", "--result", str(self.body("review", findings=[semantic])))
             report = self.flow.report_for(self.flow.load(), "review")
             self.assertEqual(len(report["findings"]), 2)
             self.assertEqual(report["details"]["review_analysis"]["coverage"][0]["scope"], receipt["scope"])

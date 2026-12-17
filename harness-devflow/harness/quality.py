@@ -164,17 +164,19 @@ def result_status(workflow, state, case, result, code, checks, *, finalized=Fals
     if result is None:
         return "pending"
     try:
-        verify_snapshots(workflow.root, result["evidence"])
         if result["status"] != "waived":
             require(result["fingerprint"] == code and result["config_hash"] == state["execution_hash"], "Code changed")
         if result["status"] == "passed" and case["executor"] == "command":
             key = (result["check"], case["check"])
             if key not in checks:
-                checks[key] = False
-                valid_check(workflow, state, result["check"], case["check"], code=code,
-                            finalized=finalized, retry_stage=retry_stage)
-                checks[key] = True
+                checks[key] = None
+                checks[key] = valid_check(workflow, state, result["check"], case["check"], code=code,
+                                          finalized=finalized, retry_stage=retry_stage)
             require(checks[key], "Case check is stale")
+            # valid_check already verified this command's logs once for the whole batch.
+            if result["evidence"] == checks[key]["evidence"]:
+                return "passed"
+        verify_snapshots(workflow.root, result["evidence"])
     except (HarnessError, KeyError, ValueError):
         return "stale"
     return result["status"]
@@ -244,7 +246,8 @@ def record_bodies(workflow, bodies):
                     checks[key] = valid_check(workflow, state, run_id, case["check"], code=code)
                 receipt = checks[key]
                 require(receipt["stage"] in {"implement", "review", "integration"}, "Feasibility is not final product verification")
-                evidence.extend(receipt["evidence"])
+                if evidence != receipt["evidence"]:
+                    evidence.extend(receipt["evidence"])
             results.append({"id": uuid.uuid4().hex, "case": case["id"], "status": status,
                             "summary": body["summary"], "check": body.get("check"), "actor": body.get("actor", "codex"),
                             "authorization": body.get("authorization"), "evidence": evidence,

@@ -103,6 +103,14 @@ class ReviewEvidenceTests(RepoCase):
         self.assertEqual(gates.gate(self.flow)["status"], "pass")
         self.assertTrue(any(e["path"] == "service.py" for e in self.flow.load()["stages"]["review"]["evidence"]))
 
+    def test_behavioral_cases_require_more_than_a_green_static_or_build_receipt(self):
+        self.execute_checks()
+        report, state = self.body(), self.flow.load()
+        for proof in ("static", "build"):
+            state["config"]["checks"]["counterexamples"]["proof"] = proof
+            with self.subTest(proof=proof), self.assertRaisesRegex(HarnessError, "behavioral review check"):
+                review_evidence.validate(self.flow, state, report, {})
+
     def test_bad_batch_implementation_fails_the_counterexample_while_happy_tests_pass(self):
         self.write("service.py", SERVICE+"\nBROKEN = True\n")
         normal, targeted = self.execute_checks()

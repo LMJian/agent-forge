@@ -28,6 +28,10 @@ class BranchConsentTests(RepoCase):
         self.assertEqual(self.git("symbolic-ref", "HEAD"), before)
         self.assertFalse(self.flow.load().get("branch_authorizations"))
 
+    def test_tag_named_after_branch_does_not_change_the_owning_checkout(self):
+        self.git("tag", "feature/example")
+        self.assertEqual(self.flow.load()["branch"], "feature/example")
+
     def test_design_approval_does_not_authorize_worktree(self):
         self.ready_without_branch_consent()
         before = self.git("worktree", "list", "--porcelain")

@@ -60,7 +60,7 @@ def execute(*, provider, host, run_id, argv, cwd, environment, timeout, director
     response = json.loads(response_file.read_text())
     require(isinstance(response, dict) and response.get("schema_version") == 1 and
             response.get("request_id") == run_id, "Host response does not match the command request")
-    require(response.get("outcome") in {"completed", "denied", "unknown"}, "Invalid host command outcome")
+    require(response.get("outcome") in ("completed", "denied", "unknown"), "Invalid host command outcome")
     if response["outcome"] != "completed":
         raise HarnessError(f"Host command {response['outcome']}; inspect the host before retrying")
     require(type(response.get("exit_code")) is int and type(response.get("timed_out")) is bool,

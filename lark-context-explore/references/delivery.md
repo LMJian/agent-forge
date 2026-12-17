@@ -22,13 +22,13 @@ kind 为 document/app/publish。start 保留唯一标签和 inflight；新应用
 {"kind":"document","action":"result","status":"succeeded","call_id":"真实创建调用ID","receipt":{"id":"真实document_id","url":"真实URL"}}
 ```
 
-ID 和 URL 必须来自该次成功调用的原始 JSON。创建 app 的 receipt 只需 id。直接发布成功时用 `data.url`，仅受理时记 submitted 并保留 release_id。查询同一应用和版本的 `+release-get` 时，只有 `data.status=finished` 才能用 `data.online_url` 确认发布成功。查询失败时保留待确认状态，不能据此重新发布。
+ID 和 URL 必须来自该次成功调用的原始 JSON 中对应的字段。创建 app 的 receipt 只需 id，取自 `data.app.app_id`。直接发布成功时用 `data.url`，仅受理时记 submitted 并保留 `data.release_id`。查询同一应用和版本的 `+release-get` 时，只有 `data.status=finished` 才能用 `data.online_url` 确认发布成功。查询失败时保留待确认状态，不能据此重新发布。
 
 超时记 unknown，保留旧 ID/输入指纹。对账找到唯一对象后，result 可带 reconciled=true、reason 与 checks，引用实际 token 的 docs +fetch、已定位应用的 access-scope-get 或已知 release 的 release-get 回执，更新原尝试而不重新 create。仍需做后续 verify。明确失败使用实际失败 call_id；只有可靠对账证明未应用、写明 reason 才可 confirmed_not_applied=true 并重试一次。空搜索不证明未写入；同一 inflight 写入不能再次预留。脚本不自动重试、不删除对象、不改变权限。
 
 ## 窄回读与可见范围
 
-文档创建成功后，窄读实际 token 对应的关键结论和图结果。operation verify 校验回读对象、成功原始响应、关键文本和 revision：
+回读和对账需使用本次写入之后的查询，不能沿用写入前的探测。文档创建成功后，窄读实际 token 对应的关键结论和图结果。operation verify 从原始响应的 `data.document.content` 核验关键文本，并核对回读对象和 revision。
 
 ```json
 {"kind":"document","action":"verify","call_id":"真实回读调用ID","checks":["应当出现的关键结论短句","另一个关键原文片段"]}

@@ -10,7 +10,7 @@ from test_run_state import LedgerFixture
 import check_artifacts as checks
 import run_state as state
 from record_validation import assess, digest
-from workflow import apply_updates, collection_coverage, delivery_checks, operation
+from workflow import WRITES, apply_updates, check_receipt, collection_coverage, delivery_checks, operation
 
 
 class WorkflowScenarios(LedgerFixture):
@@ -149,6 +149,44 @@ class WorkflowScenarios(LedgerFixture):
         self.assertFalse(result["delivery_complete"])
         self.assertTrue(any("changed" in s for s in result["delivery_missing"]))
 
+    def test_pre_create_probe_cannot_verify_or_reconcile_document(self):
+        self.document_ready()
+        probe = self.run["calls"][0]
+        verify = {"kind": "document", "action": "verify", "call_id": probe["id"], "checks": ["Fixture design"]}
+        with self.assertRaisesRegex(ValueError, "before"):
+            operation(self.root, self.run, verify)
+        self.verify_document()
+        item = self.run["operations"]["document"][-1]
+        item["verification"].update(call_id=probe["id"], checks=verify["checks"], revision="7")
+        self.assertTrue(any("before" in issue for issue in delivery_checks(self.root, self.run)))
+        item["status"] = "unknown"
+        with self.assertRaisesRegex(ValueError, "before"):
+            operation(self.root, self.run, {**verify, "action": "result", "status": "succeeded",
+                                           "reconciled": True, "receipt": item["receipt"], "reason": "same doc"})
+
+    def test_create_cannot_use_an_unrelated_id_or_url_from_the_same_receipt(self):
+        doc = {"document_id": "doc1", "parent_id": "doc2", "url": "https://example.invalid/1",
+               "parent_url": "https://example.invalid/2"}
+        for receipt in ({"id": "doc2", "url": doc["url"]}, {"id": "doc1", "url": doc["parent_url"]}):
+            with self.subTest(receipt=receipt), self.assertRaisesRegex(ValueError, "document"):
+                check_receipt("document", WRITES["document"], "succeeded", receipt, {"data": doc})
+        with self.assertRaisesRegex(ValueError, "app_id"):
+            check_receipt("app", WRITES["app"], "succeeded", {"id": "app_other"},
+                          {"data": {"app": {"app_id": "app_created"}, "other_id": "app_other"}})
+
+    def test_document_checks_must_match_content_and_revision_from_raw_response(self):
+        self.document_ready()
+        cid = self.request(["docs", "+fetch", "--doc", "fixture-doc", "--scope", "keyword"],
+                           {"ok": True, "identity": "user", "data": {"document": {
+                               "revision_id": 8, "content": "B chose Review", "title": "Review chose B"}}}, phase="delivery")
+        verify = {"kind": "document", "action": "verify", "call_id": cid}
+        for anchors in (["Review chose B"], "Review chose B", [" "]):
+            with self.subTest(anchors=anchors), self.assertRaisesRegex(ValueError, "actual returned"):
+                operation(self.root, self.run, {**verify, "checks": anchors})
+        operation(self.root, self.run, {**verify, "checks": ["B chose Review"]})
+        self.run["operations"]["document"][-1]["verification"]["revision"] = "9"
+        self.assertTrue(any("revision" in issue for issue in delivery_checks(self.root, self.run)))
+
     def test_create_argv_cannot_reference_another_input_file(self):
         self.document_ready()
         self.run["operations"]["document"][-1]["status"] = "inflight"
@@ -273,6 +311,25 @@ class WorkflowScenarios(LedgerFixture):
             operation(self.root, self.run, {**result, "receipt": {"url": "https://example.invalid/manage"}})
         operation(self.root, self.run, {**result, "receipt": {"url": "https://example.invalid/live"}})
         self.assertEqual([], delivery_checks(self.root, self.run))
+
+    def test_publish_cannot_substitute_a_previous_release(self):
+        self.prepare_publish()
+        cid = self.request(["apps", "+html-publish", "--app-id", "app_fixture", "--path", "index.html"],
+                           {"ok": True, "identity": "user", "data": {
+                               "release_id": "current", "previous_release_id": "old"}}, phase="delivery")
+        result = {"kind": "publish", "action": "result", "status": "submitted", "call_id": cid}
+        with self.assertRaisesRegex(ValueError, "release_id"):
+            operation(self.root, self.run, {**result, "receipt": {"release_id": "old"}})
+        operation(self.root, self.run, {**result, "receipt": {"release_id": "current"}})
+        with self.assertRaisesRegex(ValueError, "release_id"):
+            operation(self.root, self.run, {**result, "status": "unknown", "receipt": {"release_id": "old"}})
+        cid = self.request(["apps", "+release-get", "--app-id", "app_fixture", "--release-id", "current"],
+                           {"ok": True, "identity": "user", "data": {
+                               "release_id": "old", "status": "finished", "online_url": "https://example.invalid/old"}},
+                           phase="delivery")
+        with self.assertRaisesRegex(ValueError, "release"):
+            operation(self.root, self.run, {**result, "status": "succeeded", "call_id": cid,
+                                           "receipt": {"url": "https://example.invalid/old"}})
 
     def test_publish_requires_visibility_from_actual_receipt(self):
         self.prepare_publish()

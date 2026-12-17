@@ -1,6 +1,6 @@
 {
   "source": "Byte-identical copies of the standalone skills at the repository root (../brownfield-recon, ../server-tech-design); scripts/validate_distribution.py fails on drift",
-  "synced_at": "2026-12-03",
+  "synced_at": "2026-12-17",
   "original_files": {
     "brownfield-recon": {
       "SKILL.md": "40601fadc9e6b34052db937d55005be3e75cb0ff40c4f3d6bff6e504289cbb9a",
@@ -9,7 +9,7 @@
       "references/evaluation.md": "75752fdf5460516a9078c72b3006b4c6c05dfc53ffa3eaf8b87dc553a0f92cd4",
       "references/report-contract.md": "be5a0b6dc2183fc0fe2019bc69b749fa3d301dcd3f4c0a13b7717eb2c67b6ab2",
       "references/search-playbook.md": "58fd2e6cc86e50011624ec834a9d16d927e88884026f5960a29197ab1b0e5974",
-      "scripts/collect_evidence.py": "a6366f0b4b90d570f03dedafd7f7df47713fb84b2ed93fa45097b30978ff03e6"
+      "scripts/collect_evidence.py": "f05fca69d8b941f7ea42452a15a566f88b9c85257a9f9704e61f3a5730860df2"
     },
     "server-tech-design": {
       "SKILL.md": "075240f2d994b12fd372bbc18718cbabf507badfbe074c2531af389d30651651",

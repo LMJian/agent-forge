@@ -81,6 +81,12 @@ class CollectorTests(unittest.TestCase):
         self.assertFalse(result["complete"])
         self.assertEqual(self.search("absent")[1]["status"], "no_match")
 
+    def test_unicode_line_separator_is_part_of_the_match_not_a_json_delimiter(self):
+        self.write("app.py", "prefix\u2028MATCH\n")
+        hits, result, _ = self.search("MATCH")
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(hits[0]["text"], "prefix\u2028MATCH")
+
     def test_redaction_handles_spaces_and_escaped_quotes(self):
         for value in ['password: ALPHA BETA GAMMA', r'{"client_secret":"ALPHA\"BETA","client_id":"public"}',
                       r"password = 'ALPHA\'BETA'"]:
@@ -166,17 +172,16 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symlink"):
             collector.normalize_scopes(self.root, ["link.py"])
 
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
+                       env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"},
+                       cwd=self.root, check=True, capture_output=True)
+
     def test_diverged_base_does_not_pollute_branch_hotspots(self):
-        env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
-
-        def git(*args):
-            return subprocess.run(["git", *args], cwd=self.root, env=env, check=True,
-                                  capture_output=True, text=True).stdout.strip()
-
+        git = self.git
         def commit(message):
             git("add", ".")
-            git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
-                "-c", "commit.gpgsign=false", "commit", "-qm", message)
+            git("commit", "-qm", message)
 
         git("init", "-qb", "main")
         self.write("base.py", "base=1\n")
@@ -192,6 +197,26 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual([r["path"] for r in evidence["branch_diff_files"]], ["topic.py"])
         self.assertEqual([r["path"] for r in evidence["history_hotspots"]], ["topic.py"])
         self.assertEqual(evidence["churn_range"], evidence["merge_base_commit"] + "..HEAD")
+
+    def test_git_paths_preserve_unicode_whitespace_and_rename_destinations(self):
+        git = self.git
+        committed = "测试 文件.py"
+        renamed = "重命名\t文件.py"
+        untracked = "新 文件.py"
+        git("init", "-q")
+        self.write("before.py", "one\ntwo\nthree\n")
+        git("add", ".")
+        git("commit", "-qm", "common")
+        git("mv", "before.py", committed)
+        self.write(committed, "one\ntwo\nthree\nfour\n")
+        git("commit", "-qam", "renamed")
+        git("mv", committed, renamed)
+        self.write(untracked, "pending")
+        evidence = collector.git_evidence(self.root, "HEAD~", 40, 80, [])
+        self.assertEqual([r["path"] for r in evidence["branch_diff_files"]], [committed])
+        self.assertEqual([r["path"] for r in evidence["history_hotspots"]], [committed])
+        self.assertEqual([r["path"] for r in evidence["working_tree_diff_files"]], [renamed])
+        self.assertCountEqual(evidence["dirty_paths"], [renamed, untracked])
 
     def test_cli_preserves_legacy_hits_with_structured_outcomes(self):
         self.write("app.py", "MATCH\n")

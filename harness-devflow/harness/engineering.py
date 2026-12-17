@@ -75,12 +75,13 @@ def budget_digest(state, assessment):
 
 
 def evaluate(budget, path):
+    require(path.is_file() and not path.is_symlink(), "HARNESS_METRICS_FILE must be a regular file")
     try:
         with path.open("rb") as stream:
             raw = stream.read(MAX_REPORT_BYTES + 1)
         require(len(raw) <= MAX_REPORT_BYTES, "Budget report exceeds 1 MiB")
         report = json.loads(raw)
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, RecursionError) as error:
         raise HarnessError(f"Budget check must write valid JSON to HARNESS_METRICS_FILE: {error}") from error
     require(isinstance(report, dict), "Metric report must be one JSON object")
     require(set(report) == {"workload", "measurements"}, "Metric report requires workload and measurements")

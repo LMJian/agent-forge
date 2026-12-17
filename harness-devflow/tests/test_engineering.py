@@ -263,10 +263,14 @@ class EngineeringTests(RepoCase):
             bad[key] = {str(i): {} for i in range(129)} if key == "metrics" else [str(i) for i in range(65)]
             with self.assertRaises(HarnessError):
                 engineering.validate_budget(bad)
-        for raw in (b"[]", b"{broken", b""):
+        for raw in (b"[]", b"{broken", b"", b"[" * 2000 + b"]" * 2000):
             path.write_bytes(raw)
             with self.assertRaises(HarnessError):
                 engineering.evaluate(budget(), path)
+        alias = path.with_suffix(".link")
+        alias.symlink_to(path)
+        with self.assertRaisesRegex(HarnessError, "regular"):
+            engineering.evaluate(budget(), alias)
 
     def test_integration_only_input_drift_blocks_delivery(self):
         self.write(".gitignore", (self.root / ".gitignore").read_text() + ".integration-workload\n")

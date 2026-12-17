@@ -54,8 +54,9 @@ def repo_root(path: Path) -> Path:
 
 
 def branch(root: Path) -> str | None:
-    value = git(root, "symbolic-ref", "--quiet", "--short", "HEAD", check=False).strip()
-    return value or None
+    # --short may return heads/<branch> when a tag shares the branch name.
+    ref = git(root, "symbolic-ref", "--quiet", "HEAD", check=False).strip()
+    return ref.removeprefix("refs/heads/") or None
 
 
 def common_dir(root: Path) -> str:
@@ -73,7 +74,12 @@ def clean(root: Path) -> bool:
 def fingerprint(root: Path) -> str:
     """Include HEAD, unstaged/staged bytes, untracked bytes, names and modes."""
     value = hashlib.sha256(head(root).encode())
-    diff = git(root, "diff", "--no-ext-diff", "--binary", "HEAD", "--", ".", *EXCLUDES)
+    # A working copy can undo an index edit. Record staged paths, modes and
+    # full blob IDs separately without generating a second binary patch.
+    staged = git(root, "diff-index", "--cached", "--no-renames", "--no-abbrev", "-z",
+                 "HEAD", "--", ".", *EXCLUDES, strip=False)
+    value.update(staged.encode("utf-8", errors="surrogateescape"))
+    diff = git(root, "diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD", "--", ".", *EXCLUDES, strip=False)
     value.update(diff.encode("utf-8", errors="surrogateescape"))
     files = git(root, "ls-files", "--others", "--exclude-standard", "-z", "--", ".", *EXCLUDES, strip=False)
     for name in sorted(files.split("\0")):

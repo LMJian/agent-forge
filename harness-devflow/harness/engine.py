@@ -275,7 +275,7 @@ class Workflow:
     def check_receipts(self, state: dict, report: dict, stage: str) -> None:
         names = state["config"]["stage_checks"].get(stage, [])
         require(bool(names), f"Configure at least one stage_checks.{stage} command; no checks ran")
-        ids = strings(report.get("checks"), "report.checks")
+        ids = strings(report.get("checks"), "report.checks", empty=True)
         runs = {r["id"]: r for r in state["runs"]}
         found = set()
         code = vcs.fingerprint(self.root)

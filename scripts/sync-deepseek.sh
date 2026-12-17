@@ -5,6 +5,7 @@
 #   scripts/sync-deepseek.sh --check  只比较差异，不写文件；有差异时退出码 1
 #
 # 可用环境变量覆盖位置：
+#   DSH_HOME                 默认 ~/.dsh（只检查插件链接）
 #   DSH_SKILLS_DIR           默认 ~/.agents/skills
 #   DSH_AGENTS_DIR           默认 ~/.agents（其 AGENTS.md 是 DSH 用户级指令链）
 #   CODEX_HOME               默认 ~/.codex
@@ -36,15 +37,6 @@ BACKUP_DIR=""
 DRIFT=0
 CHANGED=()
 
-# 比较两个目录或文件，保留 diff/cmp 的错误状态。
-same_tree() {
-  if [[ -f "$1" && -f "$2" ]]; then
-    cmp -s "$1" "$2"
-    return
-  fi
-  diff -rq "$1" "$2" >/dev/null
-}
-
 install_entry() (
   local source="$1" target="$2" backup="$3" parent staging
   parent="$(dirname "$target")"
@@ -67,6 +59,11 @@ install_entry() (
   trap 'exit 130' INT
   trap 'exit 143' TERM
   cp -RP "$source" "$staging/replacement"
+  # 仅清理新副本，不改源码和原件备份。
+  if [[ -d "$source" ]]; then
+    find "$staging/replacement" \( -name __pycache__ -o -name '*.py[co]' -o -name .DS_Store \) \
+      -prune -exec rm -rf {} +
+  fi
   if [[ -n "$backup" ]]; then
     mkdir -p "$(dirname "$backup")"
     cp -RP "$target" "$backup"
@@ -92,11 +89,8 @@ sync_entry() {
     CHANGED+=("$label")
     return
   fi
-  if (( CHECK )); then
-    differences="$(diff -rq "$source" "$target" | awk 'NR <= 20 { print "    " $0 }')" || status=$?
-  else
-    same_tree "$source" "$target" || status=$?
-  fi
+  differences="$(diff -rq -x __pycache__ -x '*.py[co]' -x .DS_Store "$source" "$target" |
+    awk 'NR <= 20 { print "    " $0 }')" || status=$?
   if (( status == 0 )); then
     echo "[一致] ${label}"
     return
@@ -135,22 +129,22 @@ sync_entry "$REPO_ROOT/codex-agent-rules/AGENTS.md" "$CODEX_HOME_DIR/AGENTS.md" 
 # DeepSeek Harness 用户级指令链：$DSH_HOME/AGENTS.md 然后 <agentsHome>/AGENTS.md。
 sync_entry "$REPO_ROOT/codex-agent-rules/AGENTS.md" "$AGENTS_DIR/AGENTS.md" "dsh/AGENTS.md"
 
-# harness-devflow：检查 DSH 插件是否已以链接方式安装到某个 profile。
+# 各 profile 独立安装。断链或链接到其他 checkout 都不会加载当前仓库改动。
 PLUGIN_TARGET="$REPO_ROOT/harness-devflow/dsh"
-PLUGIN_LINK=""
-for candidate in "$HOME"/.dsh/profiles/*/node_modules/@local/harness-devflow-dsh; do
-  if [[ -L "$candidate" || -d "$candidate" ]]; then
-    PLUGIN_LINK="$candidate"
-    break
+PLUGIN_FOUND=0
+for candidate in "${DSH_HOME:-$HOME/.dsh}"/profiles/*/node_modules/@local/harness-devflow-dsh; do
+  [[ -L "$candidate" || -e "$candidate" ]] || continue
+  PLUGIN_FOUND=1
+  if [[ "$candidate" -ef "$PLUGIN_TARGET" ]]; then
+    echo "[已安装] harness-devflow DSH 插件：${candidate}"
+    echo "          链接目标：${PLUGIN_TARGET}（仓库改动需重启 DSH 或新开会话后重新读取 Skill 正文）"
+  else
+    echo "[链接异常] ${candidate} 未指向当前仓库，请在对应 DSH profile 中核对安装目录 ${PLUGIN_TARGET}"
+    DRIFT=1
   fi
 done
 
-if [[ -n "$PLUGIN_LINK" ]]; then
-  echo "[已安装] harness-devflow DSH 插件：${PLUGIN_LINK}"
-  if [[ -L "$PLUGIN_LINK" ]]; then
-    echo "          链接目标：$(readlink "$PLUGIN_LINK")（仓库改动需重启 DSH 或新开会话后重新读取 Skill 正文）"
-  fi
-else
+if (( ! PLUGIN_FOUND )); then
   echo "[未安装] harness-devflow DSH 插件"
   echo "          在 DeepSeek Harness 中执行：plugin_manager install_bundle target=${PLUGIN_TARGET}"
   echo "          或使用 Plugins → Add plugin 选择该目录"
@@ -158,7 +152,7 @@ fi
 
 if (( CHECK )); then
   if (( DRIFT )); then
-    echo "检查结果：存在差异（运行本脚本不带 --check 即同步）"
+    echo "检查结果：存在差异（运行本脚本不带 --check 可同步副本，DSH 插件链接需在宿主中核对）"
     exit 1
   fi
   echo "检查结果：本地副本与仓库一致"

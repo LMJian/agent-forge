@@ -97,11 +97,13 @@ def validate(workflow, state, report, scan):
                 require(case["expected_action"] in {"retry", "return_error", "keep_state"},
                         "A dependency error is unknown, not confirmed disabled; it must not pause/withdraw/delete state")
             check = nonempty(case.get("check"), f"{area}.{scenario}.check")
-            require(check in state["config"]["stage_checks"].get("review", []), "Behavior evidence must use a configured review check")
-            runs = [r for r in state["runs"] if r["id"] in report.get("checks", []) and r["name"] == check and
-                    r["kind"] == "check" and r["stage"] == "review" and
-                    r["epoch"] == state["stages"]["review"]["epoch"] and r["status"] == "passed"]
-            require(runs, f"{area}.{scenario}: no successful current review receipt for {check}")
+            require(check in state["config"]["stage_checks"].get("review", []) and
+                    state["config"]["checks"][check].get("proof") not in {"static", "build"},
+                    f"{area}.{scenario}: use a configured behavioral review check")
+            require(any(r["id"] in report.get("checks", []) and r["name"] == check and
+                        r["kind"] == "check" and r["stage"] == "review" and
+                        r["epoch"] == state["stages"]["review"]["epoch"] and r["status"] == "passed"
+                        for r in state["runs"]), f"{area}.{scenario}: no successful current review receipt for {check}")
             artifacts.append(anchor(workflow, case.get("test"), f"{area}.{scenario}.test", files=files))
     from . import mr_checks, review_scope
     artifacts.extend(review_scope.validate(workflow, state, report))

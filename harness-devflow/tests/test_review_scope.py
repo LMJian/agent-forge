@@ -162,6 +162,13 @@ print(json.dumps({'status':'success','data':result}))
             self.write("next.py", "value = 3\n")
             self.commit("Unrelated later local work")
             self.assertEqual(self.cli("mr-status")["expected"], local)
+            data = read_json(self.root / ".git/platform.json")
+            data["mr"]["version"]["TargetCommitId"] = remote
+            atomic_json(self.root / ".git/platform.json", data)
+            moved = self.cli("mr-status", expected=1)
+            self.assertEqual(moved["status"], "target_mismatch")
+            self.assertEqual(moved["expected_target_sha"], self.base)
+            self.assertEqual(moved["target_sha"], remote)
 
     def test_branch_sdk_sample_and_unsettled_quote_are_not_release_evidence(self):
         for path, symbol in [("base.py", "250: optional"), ("base.py", "reporting.written_at"),

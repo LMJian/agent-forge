@@ -156,6 +156,12 @@ class CodexFlowTests(RepoCase):
             self.assertEqual(self.cli("verify")["status"], "passed")
         self.assertEqual(recorded.call_count, 1)
         self.assertEqual(len(recorded.call_args.args[1]), 8)
+        state = self.flow.load()
+        for case in state["case_results"][-8:]:
+            self.assertEqual(case["evidence"], state["runs"][-1]["evidence"])
+        with patch.object(quality, "verify_snapshots", wraps=quality.verify_snapshots) as verified:
+            self.assertEqual(progress(self.flow, state)["passed"], 8)
+        self.assertEqual(verified.call_count, 1)
         Path(receipt["stderr"]).write_text("changed evidence after the previous query")
         self.assertEqual(progress(self.flow, self.flow.load())["stale"], 8)
 

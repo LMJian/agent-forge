@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import collections
 import datetime as dt
+import io
 import json
 import math
 import os
@@ -274,15 +275,11 @@ def git_ref_exists(root: Path, ref: str) -> bool:
 
 
 def detect_base_ref(root: Path, requested: str | None, warnings: list[str]) -> str | None:
+    if requested and git_ref_exists(root, requested):
+        return requested
+    fallback = next((ref for ref in ("origin/master", "origin/main", "master", "main")
+                     if git_ref_exists(root, ref)), None)
     if requested:
-        if git_ref_exists(root, requested):
-            return requested
-        # Fix #2: never silently downgrade an explicit --base-ref; surface it.
-        fallback = None
-        for ref in ("origin/master", "origin/main", "master", "main"):
-            if git_ref_exists(root, ref):
-                fallback = ref
-                break
         warnings.append(
             f"requested base-ref {requested!r} not found; "
             + (
@@ -291,22 +288,48 @@ def detect_base_ref(root: Path, requested: str | None, warnings: list[str]) -> s
                 else "no fallback base available, using recent-commit window"
             )
         )
-        return fallback
-    for ref in ("origin/master", "origin/main", "master", "main"):
-        if git_ref_exists(root, ref):
-            return ref
-    return None
+    return fallback
+
+
+def diff_paths(text: str) -> list[dict[str, str]]:
+    """Read --name-status -z, using the destination of a rename or copy."""
+    fields = iter(text.split("\0"))
+    paths = []
+    for status in fields:
+        if status:
+            if status[0] in "RC":
+                next(fields)
+            paths.append({"status": status, "path": next(fields)})
+    return paths
+
+
+def dirty_paths(text: str) -> list[str]:
+    """Porcelain v1 -z reports the destination *before* the source."""
+    fields = iter(text.split("\0"))
+    paths = []
+    for entry in fields:
+        if entry:
+            paths.append(entry[3:])
+            if "R" in entry[:2] or "C" in entry[:2]:
+                next(fields)
+    return paths
 
 
 def parse_numstat(text: str, limit: int) -> list[dict[str, Any]]:
     stats: dict[str, dict[str, int]] = collections.defaultdict(lambda: {"added": 0, "deleted": 0, "touches": 0})
-    for line in text.splitlines():
-        parts = line.split("\t")
-        if len(parts) != 3 or not parts[0].isdigit() or not parts[1].isdigit():
+    fields = iter(text.split("\0"))
+    for entry in fields:
+        parts = entry.split("\t", 2)
+        if len(parts) != 3:
             continue
-        added, deleted, path = int(parts[0]), int(parts[1]), parts[2]
-        stats[path]["added"] += added
-        stats[path]["deleted"] += deleted
+        added, deleted, path = parts
+        if not path:  # --numstat -z encodes a rename as an empty path, then old and new names.
+            next(fields)
+            path = next(fields)
+        if not added.isdigit() or not deleted.isdigit():
+            continue
+        stats[path]["added"] += int(added)
+        stats[path]["deleted"] += int(deleted)
         stats[path]["touches"] += 1
     rows = [
         {
@@ -338,7 +361,7 @@ def git_evidence(root: Path, base_ref: str | None, max_commits: int, limit: int,
 
     branch = query("branch", ["branch", "--show-current"])
     head = query("head", ["rev-parse", "HEAD"])
-    status = query("status", ["status", "--short"])
+    status = query("status", ["status", "--porcelain=v1", "-z"])
     log_text = query("recent history", ["log", f"-{max_commits}", "--date=iso-strict", "--format=%H%x1f%ad%x1f%an%x1f%s"])
 
     base = detect_base_ref(root, base_ref, warnings)
@@ -353,25 +376,16 @@ def git_evidence(root: Path, base_ref: str | None, max_commits: int, limit: int,
         merge_base = query("merge base", ["merge-base", base, "HEAD"]).strip()
         if merge_base:
             branch_range = f"{merge_base}..HEAD"
-            names = query("diff names", ["diff", "--name-status", branch_range])
-            for line in names.splitlines():
-                parts = line.split("\t")
-                if len(parts) >= 2:
-                    diff_files.append({"status": parts[0], "path": parts[-1]})
+            diff_files = diff_paths(query("diff names", ["diff", "--name-status", "-z", branch_range]))
             diff_stat = query("diff stat", ["diff", "--stat", branch_range])
             churn_range = branch_range
             diff_semantics = "merge-base to HEAD (two-dot range after resolution)"
         else:
             diff_semantics = "unavailable: merge base could not be resolved"
 
-    numstat = query("hotspots", ["log", "--numstat", "--format=", churn_range], timeout=60) if not base or merge_base else ""
+    numstat = query("hotspots", ["log", "--numstat", "-z", "--format=", churn_range], timeout=60) if not base or merge_base else ""
     base_commit = query("base commit", ["rev-parse", "--verify", f"{base}^{{commit}}"] ) if base else ""
-    working = query("working-tree diff", ["diff", "HEAD", "--name-status"])
-    working_files = []
-    for line in working.splitlines():
-        parts = line.split("\t")
-        if len(parts) >= 2:
-            working_files.append({"status": parts[0], "path": parts[-1]})
+    working_files = diff_paths(query("working-tree diff", ["diff", "--name-status", "-z", "HEAD"]))
     return {
         "available": True,
         "root": top.strip(),
@@ -388,7 +402,7 @@ def git_evidence(root: Path, base_ref: str | None, max_commits: int, limit: int,
         "working_tree_diff_truncated": max(0, len(working_files) - limit),
         "diff_semantics": diff_semantics,
         "churn_range": churn_range,
-        "dirty_paths": [line[3:] if len(line) > 3 else line for line in status.splitlines()],
+        "dirty_paths": dirty_paths(status),
         "recent_commits": parse_commits(log_text),
         "branch_diff_files": diff_files[:limit],
         "branch_diff_truncated": max(0, len(diff_files) - limit),
@@ -468,7 +482,7 @@ def keyword_hits(
                                max_output_bytes=byte_budget - output_bytes)
             output_bytes += min(len(out.encode("utf-8")), byte_budget - output_bytes)
             ended = set()
-            for line in out.splitlines():
+            for line in io.StringIO(out):  # JSON may contain Unicode line separators within strings.
                 try:
                     event = json.loads(line)
                 except ValueError:

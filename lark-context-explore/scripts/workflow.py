@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+from check_artifacts import stamp
 from record_validation import digest, local_path
 
 
@@ -160,12 +161,8 @@ def verified_app_id(root, run):
     if not apps or apps[-1]["status"] != "succeeded" or not apps[-1].get("verification"):
         raise ValueError("verify the created app's actual visibility before publishing")
     app = apps[-1]
-    app_id = app["receipt"]["id"]
-    verification = app["verification"]
-    _, response = successful_call(root, run, verification["call_id"], ["apps", "+access-scope-get"], app_id)
-    if response_value(response, verification.get("visibility_locator", "")) != run["delivery"].get("expected_visibility", "creator"):
-        raise ValueError("app visibility receipt does not match the authorized audience")
-    return app_id
+    verify_readback(root, run, "app", app, app["verification"])
+    return app["receipt"]["id"]
 
 
 def require_publish_target(root, run, argv):
@@ -175,19 +172,6 @@ def require_publish_target(root, run, argv):
     return app_id
 
 
-def check_publish_call(root, run, item, call, release_id):
-    app_id = require_publish_target(root, run, call["argv"])
-    if call["argv"][1:3] == ["apps", "+release-get"]:
-        if not option_matches(call["argv"], "--release-id", release_id):
-            raise ValueError("readback call targets another object or has no bound release ID")
-        writes = [c for c in run["calls"] if c.get("operation_request_tag") == item["request_tag"]
-                  and c["argv"][1:3] == ["apps", "+html-publish"]]
-        if len(writes) != 1:
-            raise ValueError("release readback needs its bound publish call")
-        if not option_matches(writes[0]["argv"], "--app-id", app_id):
-            raise ValueError("the original publish call did not target the verified app")
-
-
 def checked_capture(root, call, stream):
     path = local_path(root, call[stream]["path"])
     if digest(path) != call[stream]["sha256"]:
@@ -195,7 +179,7 @@ def checked_capture(root, call, stream):
     return path
 
 
-def successful_call(root, run, cid, command, object_id=None):
+def successful_call(root, run, item, cid, command, object_id=None):
     call = next((c for c in run["calls"] if c["id"] == cid), {})
     argv = call.get("argv", [])
     if call.get("outcome") != "success" or argv[1:1 + len(command)] != command:
@@ -203,18 +187,39 @@ def successful_call(root, run, cid, command, object_id=None):
     response = json.loads(checked_capture(root, call, "stdout").read_text())
     if response.get("ok") is not True or response.get("identity") != "user":
         raise ValueError("invalid raw operation receipt")
-    if object_id:
-        if command == ["docs", "+fetch"]:
-            target = option_value(argv, "--doc") or ""
-            url = urlsplit(target)
-            if url.scheme in ("http", "https") and url.netloc:
-                target = url.path.rstrip("/").rsplit("/", 1)[-1]
-            returned = response_value(response, "data.document.document_id")
-            matches = target == object_id and (returned is None or returned == object_id)
-        else:
-            matches = option_matches(argv, "--app-id", object_id)
-        if not matches:
-            raise ValueError("readback call targets another object")
+    if command in WRITES.values():
+        if call.get("operation_request_tag") != item["request_tag"]:
+            raise ValueError("call is not bound to this operation's input version")
+        if command == WRITES["publish"]:
+            require_publish_target(root, run, argv)
+        return call, response
+
+    writes = [c for c in run["calls"] if c.get("operation_request_tag") == item["request_tag"]
+              and READBACKS.get(write_kind(c["argv"])) == command]
+    if len(writes) != 1:
+        raise ValueError("readback needs its bound write call")
+    write = writes[0]
+    if stamp(call["started_at"]) < stamp(write.get("finished_at") or write["started_at"]):
+        raise ValueError("readback started before the bound write")
+    if command == READBACKS["publish"]:
+        app_id = require_publish_target(root, run, argv)
+        if not option_matches(write["argv"], "--app-id", app_id):
+            raise ValueError("the original publish call did not target the verified app")
+        if write.get("outcome") == "success":
+            original = json.loads(checked_capture(root, write, "stdout").read_text())
+            if response_value(original, "data.release_id") not in (None, object_id):
+                raise ValueError("release ID does not match the original publish receipt")
+        matches = option_matches(argv, "--release-id", object_id) and response_value(response, "data.release_id") in (None, object_id)
+    elif command == READBACKS["document"]:
+        target = option_value(argv, "--doc") or ""
+        url = urlsplit(target)
+        if url.scheme in ("http", "https") and url.netloc:
+            target = url.path.rstrip("/").rsplit("/", 1)[-1]
+        matches = target == object_id and response_value(response, "data.document.document_id") in (None, object_id)
+    else:
+        matches = option_matches(argv, "--app-id", object_id) and response_value(response, "data.app_id") in (None, object_id)
+    if not object_id or not matches:
+        raise ValueError("readback call targets another object or release")
     return call, response
 
 
@@ -226,15 +231,52 @@ def values(value):
     return [str(value)]
 
 
+def check_content(kind, response, checks):
+    content = (response_value(response, "data.document.content") if kind == "document"
+               else "\n".join(values(response.get("data"))))
+    if not isinstance(content, str) or not isinstance(checks, list) or not checks or not all(
+            isinstance(x, str) and x.strip() and x in content for x in checks):
+        raise ValueError("readback checks must match actual returned content")
+
+
+def verify_readback(root, run, kind, item, data):
+    call, response = successful_call(root, run, item, data.get("call_id"), READBACKS[kind], item["receipt"]["id"])
+    checks = data.get("checks")
+    check_content(kind, response, checks)
+    verification = {"call_id": call["id"], "checked_at": call["finished_at"],
+                    "content_sha256": item["content_sha256"], "checks": checks}
+    if kind == "document":
+        revision = response_value(response, "data.document.revision_id")
+        if revision is None or not str(revision):
+            raise ValueError("document readback must include its revision")
+        verification["revision"] = str(revision)
+    else:
+        expected = run["delivery"].get("expected_visibility", "creator")
+        locator = data.get("visibility_locator", "")
+        actual = response_value(response, locator)
+        if actual != expected or not actual or not locator:
+            raise ValueError("actual visibility must match authorized audience with a response locator")
+        verification.update(expected_visibility=expected, actual_visibility=actual, visibility_locator=locator)
+    return verification
+
+
 def check_receipt(kind, command, status, receipt, response):
     observed = set(values(response.get("data")))
     if not receipt or not all(str(v) in observed for v in receipt.values()):
         raise ValueError("IDs/URLs must come from this call's raw receipt")
     if kind in ("app", "document") and not receipt.get("id"):
         raise ValueError("created object ID required")
+    if command == WRITES["app"] and response_value(response, "data.app.app_id") != receipt["id"]:
+        raise ValueError("app ID must match data.app.app_id")
+    if kind == "document":
+        for prefix in ("data.", "data.document."):
+            if response_value(response, prefix + "document_id") not in (None, receipt["id"]):
+                raise ValueError("document ID must match the returned document_id")
+            if response_value(response, prefix + "url") not in (None, receipt.get("url")):
+                raise ValueError("document URL must match the returned url")
     if status == "submitted":
-        if not receipt.get("release_id"):
-            raise ValueError("submitted publication needs release ID")
+        if not receipt.get("release_id") or response_value(response, "data.release_id") != receipt["release_id"]:
+            raise ValueError("submitted publication needs matching data.release_id")
         return
     if kind in ("publish", "document") and not receipt.get("url"):
         raise ValueError("successful delivery URL required")
@@ -283,6 +325,9 @@ def operation(root, run, data):
         if status == "submitted" and kind != "publish":
             raise ValueError("only publication may be submitted")
         receipt = data.get("receipt", {})
+        release_id = item.get("release_id") or item["receipt"].get("release_id")
+        if kind == "publish" and release_id and receipt.get("release_id") not in (None, release_id):
+            raise ValueError("cannot replace an existing release_id")
         if status in ("succeeded", "submitted", "failed"):
             command = WRITES[kind]
             reconciled = data.get("reconciled") is True
@@ -292,38 +337,32 @@ def operation(root, run, data):
                 command = READBACKS[kind]
             elif item["status"] == "submitted" and kind == "publish":
                 command = READBACKS[kind]
-            release_id = item.get("release_id") or item["receipt"].get("release_id")
             if reconciled and not release_id:
                 release_id = receipt.get("release_id")
-            if status == "failed" and command[-1] == "+release-get":
-                call, response = successful_call(root, run, data.get("call_id"), command)
+            if status == "failed" and command == READBACKS["publish"]:
+                call, response = successful_call(root, run, item, data.get("call_id"), command, release_id)
                 if response_value(response, "data.status") != "failed":
                     raise ValueError("release failure must be confirmed by release status")
             elif status == "failed":
                 call = next((c for c in run["calls"] if c["id"] == data.get("call_id")), {})
                 if call.get("outcome") != "failed" or call.get("argv", [])[1:3] != command:
                     raise ValueError("failed operation needs matching failed call")
-                if command[-1] in ("+create", "+html-publish"):
-                    if call.get("operation_request_tag") != item["request_tag"]:
-                        raise ValueError("call is not bound to this operation's input version")
-                else:
+                if command != WRITES[kind]:
                     raise ValueError("a failed readback cannot settle an uncertain write")
+                if call.get("operation_request_tag") != item["request_tag"]:
+                    raise ValueError("call is not bound to this operation's input version")
+                if kind == "publish":
+                    require_publish_target(root, run, call["argv"])
                 for stream in ("stdout", "stderr"):
                     checked_capture(root, call, stream)
             else:
-                target = receipt.get("id") if reconciled and kind != "publish" else None
-                call, response = successful_call(root, run, data.get("call_id"), command, target)
-                if not reconciled and command[-1] != "+release-get" and call.get("operation_request_tag") != item["request_tag"]:
-                    raise ValueError("call is not bound to this operation's input version")
+                target = release_id if kind == "publish" else receipt.get("id")
+                call, response = successful_call(root, run, item, data.get("call_id"), command, target)
                 if reconciled:
-                    checks = data.get("checks", [])
-                    if not checks or not all(x in "\n".join(values(response.get("data"))) for x in checks):
-                        raise ValueError("reconciliation content checks missing/failed")
+                    check_content(kind, response, data.get("checks"))
                 check_receipt(kind, command, status, receipt, response)
             if status == "failed" and data.get("confirmed_not_applied") and not data.get("reason"):
                 raise ValueError("confirmed-not-applied needs reconciliation reason")
-            if kind == "publish":
-                check_publish_call(root, run, item, call, release_id)
             if status != "failed":
                 item["receipt_command"] = command.copy()
         item.update(status=status, receipt=receipt or item["receipt"], call_id=data.get("call_id"),
@@ -334,28 +373,7 @@ def operation(root, run, data):
         if not attempts or attempts[-1]["status"] != "succeeded" or kind == "publish":
             raise ValueError("verify a successful document or app")
         item = attempts[-1]
-        command = READBACKS[kind]
-        call, response = successful_call(root, run, data.get("call_id"), command, item["receipt"]["id"])
-        checks = data.get("checks", [])
-        content = "\n".join(values(response.get("data")))
-        if not checks or not all(isinstance(x, str) and x and x in content for x in checks):
-            raise ValueError("readback checks must match actual returned content")
-        verification = {"call_id": call["id"], "checked_at": call["finished_at"],
-                        "content_sha256": item["content_sha256"], "checks": checks}
-        if kind == "document":
-            revision = call.get("response_summary", {}).get("revision")
-            if revision is None:
-                raise ValueError("document readback must include its revision")
-            verification["revision"] = str(revision)
-        else:
-            expected = run["delivery"].get("expected_visibility", "creator")
-            locator = data.get("visibility_locator", "")
-            actual = response_value(response, locator)
-            if actual != expected or not actual or not locator:
-                raise ValueError("actual visibility must match authorized audience with a response locator")
-            verification.update(expected_visibility=expected, actual_visibility=actual,
-                                visibility_locator=data["visibility_locator"])
-        item["verification"] = verification
+        item["verification"] = verify_readback(root, run, kind, item, data)
     else:
         raise ValueError("operation action must be start/result/verify")
     return copy.deepcopy(item)
@@ -386,30 +404,17 @@ def delivery_checks(root, run):
                 command = ["apps", "+release-get"]
             if command not in (WRITES[kind], READBACKS[kind]):
                 raise ValueError("operation receipt command mismatch")
-            target = item["receipt"]["id"] if kind != "publish" and command == READBACKS[kind] else None
-            _, response = successful_call(root, run, item.get("call_id"), command, target)
-            if kind == "publish":
-                check_publish_call(root, run, item, call, item.get("release_id") or item["receipt"].get("release_id"))
-            if command[-1] in ("+create", "+html-publish") and call.get("operation_request_tag") != item.get("request_tag"):
-                raise ValueError("call is not bound to this operation")
+            release_id = item.get("release_id") or item["receipt"].get("release_id")
+            target = release_id if kind == "publish" else item["receipt"]["id"]
+            _, response = successful_call(root, run, item, item.get("call_id"), command, target)
             check_receipt(kind, command, item["status"], item["receipt"], response)
             if kind in ("document", "app"):
                 verify = item.get("verification", {})
                 if verify.get("content_sha256") != item.get("content_sha256"):
                     raise ValueError("missing/current-version readback required")
-                verify_command = READBACKS[kind]
-                _, raw = successful_call(root, run, verify.get("call_id"), verify_command, item["receipt"]["id"])
-                checks = verify.get("checks", [])
-                if not checks or not all(x in "\n".join(values(raw.get("data"))) for x in checks):
-                    raise ValueError("readback content checks missing/changed")
-                if kind == "document" and not verify.get("revision"):
-                    raise ValueError("readback revision required")
-                if kind == "app" and (not verify.get("actual_visibility") or verify.get("actual_visibility") != verify.get("expected_visibility")):
-                    raise ValueError("actual visibility not verified")
-                if kind == "app":
-                    actual = response_value(raw, verify.get("visibility_locator", ""))
-                    if actual != run["delivery"].get("expected_visibility", "creator"):
-                        raise ValueError("visibility receipt does not match authorized audience")
+                checked = verify_readback(root, run, kind, item, verify)
+                if any(verify.get(k) != v for k, v in checked.items()):
+                    raise ValueError("readback revision or verification details do not match receipt")
         except (KeyError, ValueError, OSError, TypeError) as exc:
             missing.append(kind + ": " + str(exc))
     if run["delivery"]["publish"] and not any(x.get("status") == "succeeded" for x in run["operations"]["app"]):

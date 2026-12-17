@@ -27,14 +27,13 @@ def process(request, args):
     if stage == "pr":
         if not args.base or not args.body_file or not args.title_file:
             raise ValueError("PR creation needs explicit --base, --title-file and --body-file")
+        fields = "number,url,headRefOid,isCrossRepository"
         prs = call(args.repo, "pr", "list", "--head", request["branch"], "--base", args.base,
-                   "--state", "open", "--json", "number,url,headRefOid", "--limit", "100")
+                   "--state", "open", "--json", fields, "--limit", "100")
         if len(prs) > 1:
             raise ValueError("Multiple matching PRs; select/reconcile the intended PR explicitly")
         if prs:
             pr = prs[0]
-            if pr["headRefOid"] != request["head"]:
-                raise ValueError("Existing PR head does not match reviewed local HEAD; reconcile push first")
         else:
             title = Path(args.title_file).read_text().strip()
             body_path = Path(args.body_file).resolve()
@@ -42,9 +41,11 @@ def process(request, args):
                 raise ValueError("PR title and body must be concrete and nonempty")
             url = call(args.repo, "pr", "create", "--head", request["branch"], "--base", args.base,
                        "--title", title, "--body-file", str(body_path), json_output=False)
-            pr = call(args.repo, "pr", "view", url, "--json", "number,url,headRefOid")
-            if pr["headRefOid"] != request["head"]:
-                raise ValueError("Created PR head differs from reviewed HEAD; reconcile before continuing")
+            pr = call(args.repo, "pr", "view", url, "--json", fields)
+        if pr["headRefOid"] != request["head"]:
+            raise ValueError("PR head does not match reviewed local HEAD; reconcile before continuing")
+        if pr.get("isCrossRepository") is not False:
+            raise ValueError("Cannot verify the reviewed branch for a fork or unknown source repository")
         return {"schema_version": 1, "status": "pass", "summary": "PR exists for the reviewed branch",
                 "external_id": str(pr["number"]), "url": pr["url"], "head": pr["headRefOid"]}
     if stage != "monitor":
@@ -54,6 +55,8 @@ def process(request, args):
         raise ValueError("No recorded PR receipt; create or reconcile the PR first")
     pr = call(args.repo, "pr", "view", prior[-1]["external_id"], "--json",
               "number,url,state,headRefOid,reviewDecision,statusCheckRollup,comments,reviews")
+    if pr["url"] != prior[-1]["url"] or str(pr["number"]) != prior[-1]["external_id"]:
+        raise ValueError("Observed PR does not match the recorded PR; check the target repository")
     state = pr["state"].lower()
     if pr["headRefOid"] != request["head"]:
         raise ValueError("Remote PR head changed; inspect and review the actual branch before proceeding")

@@ -139,10 +139,15 @@ def readback(root, state):
         if name not in live["checks"] and name != "<no checks returned>":
             checks[name] = {"state": "missing", "paths": []}
     failed = any(v["state"] in FAILED for v in checks.values())
-    status = ("head_mismatch" if live["head"] != expected else "failed" if failed else
-              "incomplete" if checks else "passed")
+    if live["head"] != expected:
+        status = "head_mismatch"
+    elif live["target_sha"] != original["target_sha"]:
+        status = "target_mismatch"
+    else:
+        status = "failed" if failed else "incomplete" if checks else "passed"
     return {"status": status, "head": live["head"], "expected": expected, "outstanding": checks,
-            "description_id": live["description_id"], "target_sha": live["target_sha"],
+            "target_sha": live["target_sha"], "expected_target_sha": original["target_sha"],
+            "description_id": live["description_id"],
             "description_changed": live["description_id"] != original["description_id"]}
 
 
