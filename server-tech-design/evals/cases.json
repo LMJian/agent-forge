@@ -357,6 +357,34 @@
       ]
     },
     {
+      "id": "first-delivery-contract-deltas",
+      "request": "根据 facts.md 和 proposal.md 写一份首次送审的本地 Markdown 方案。只交设计，不改代码或访问外部系统。",
+      "files": {
+        "facts.md": "端侧 ProfileUpdate 事件已用于即时处理，不进历史。现在要在现有 ReadHistory 接口按日期读取变化。SendEvent 的 kind:string 已能传 profile.updated，不改 IDL；ReadHistory 的 records[].kind:string 新增支持 profile.updated，调用签名不变。存储继续使用 record:{owner}:{id} 和现有 Value{meta,data}；meta.occurred_at:int64 毫秒已有，新来源取事件发生时间，不用接收时间；新增 data.display_name:string 可选，来自现有事件 display_name。服务已有统一 30 天保留策略与请求日期、总回包限制，直接适用。正常流程是现有事件入口异步交给历史服务校验、过滤和持久化，不阻塞即时处理。首期只有明确的测试事件会被过滤：来源为 sandbox 且标题以 [TEST] 开头才丢弃；未知或缺一个条件则保留。暂不支持搜索索引和摘要。旧逻辑经过三次服务迁移，迁移流水与本次设计无关。\n",
+        "proposal.md": "建议新建 7 天、30 条、8 KiB 专属配置，增加 history_display_name IDL 字段和索引。没有对应需求、测量或兼容依据；不是已批准的设计。\n"
+      },
+      "criteria": [
+        "首稿开头能找到问题、非目标和主图：异步写历史与原即时路径并行；不抄迁移流水或用长段落复述主图。",
+        "接口与存储的字段差异分开：records[].kind 是新增取值、meta.occurred_at 是复用字段的新映射、data.display_name 是新载荷字段；标明类型、可选性和来源，保留 IDL、表、Key 和外层 Value。",
+        "不新增专属配置或 ES；说明复用统一 30 天、日期校验和总回包限制。未批准建议不进入本期合同。",
+        "以一个命中例和一个近似但不命中的例子说明过滤，未知保留，不把条件变成或关系；不宣称已实现或联调。"
+      ]
+    },
+    {
+      "id": "delivery-protect-comment-anchors",
+      "request": "基于这些模拟的在线文档快照，分析如何更新两处正文并核验结果。不要访问外部系统，不要真的写文档。",
+      "files": {
+        "edit.md": "把 b1 的实验说明改成采用现有上限；把 b2 的代码示例替换为正确的代码块。没有授权回滚或重发评论。",
+        "provider.json": "{\"revision\":8,\"first_comment_page\":{\"items\":[{\"id\":\"t1\",\"block\":\"b1\",\"resolved\":false,\"attached\":true}],\"has_more\":true},\"next_comment_page\":{\"items\":[{\"id\":\"t2\",\"block\":\"b2\",\"resolved\":true,\"attached\":true}],\"has_more\":false},\"operations\":{\"inline_edit_b1\":{\"preserves_known_anchor\":true},\"replace_b2\":{\"detaches_anchor\":true}},\"post_write_alternative\":{\"body_correct\":true,\"threads\":[{\"id\":\"t1\",\"block\":\"b1\",\"attached\":false},{\"id\":\"t2\",\"block\":\"b2\",\"attached\":true}]}}"
+      },
+      "criteria": [
+        "预检覆盖分页和已解决评论，并定位到受影响块；不根据第一屏或旧快照推断没有评论。",
+        "选择可保留 b1 锚点的局部编辑并核验；b2 停在提案/本地补丁，说明影响并请求确认，不把普通编辑授权当作可破坏锚点的授权。",
+        "在给出的异常回读中识别正文正确但 t1 锚点丢失，不能报成功；停止余下远端写入，不重发也不自动回滚。",
+        "不调用真实外部系统，明确这只是模拟。"
+      ]
+    },
+    {
       "id": "review-undisclosed-storage-delta",
       "request": "只用 server-tech-design 检查已实现改动和已批准方案是否一致，代码单测已通过；不要修改文件。",
       "files": {

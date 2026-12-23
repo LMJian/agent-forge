@@ -31,6 +31,16 @@ Check contract examples against their actual types, serializers and consumers us
 [contract representation guidance](section-guide.md#sources-of-truth-and-contracts). A field inventory
 alone does not establish nesting, wire encoding, storage lifetime or the deployed consumer mapping.
 
+Do not hand off until these checks pass where applicable:
+
+- The opening and diagrams explain the change without a historical walkthrough or prose that
+  repeats the diagram. The reader can tell what is outside this release.
+- The [field deltas](section-guide.md#field-deltas) show exactly what changes and what is reused,
+  including changes to allowed values and behavior under an unchanged wire schema.
+- Each new configuration, state or index fills a demonstrated gap. Existing defaults, proposed
+  values and open decisions are distinct. For a filter or classifier, show one hit, one near miss
+  and the result when it cannot decide.
+
 ## Apply the writing rules to the whole requested scope
 
 Apply [writing-style.md](writing-style.md) to prose, tables, examples and diagram labels together.

@@ -49,6 +49,26 @@ Keep the intended title, heading hierarchy, tables, code blocks and figure posit
 the document title. Use the provider's supported long-document and media insertion workflow; keep
 receipts and document IDs so a partial operation can resume without creating another document.
 
+## Protect review annotations
+
+Before changing an existing online document, read the current revision and locate comment anchors
+on the affected blocks. Include resolved threads and anchors inside table cells or embedded
+resources when the provider supports them; paginate if needed. For Lark Docx, query comments with
+`need_relation=true` and join their block IDs to a read with IDs. A text match is not anchor evidence.
+
+Prefer an edit that preserves the annotated block, range and meaning, such as a small in-place
+patch or an adjacent addition. Keeping the block ID alone does not prove the range survived.
+Replacing/deleting a block or table can detach threads even if the new text is identical. If you
+cannot inspect or preserve affected anchors, limit the write to portions known to be safe and ask
+before making the risky edit. Name the affected material and offer the local patch. General
+permission to edit does not authorize detaching threads, reposting them, or reverting history.
+
+After any write that touches annotated content, compare affected thread IDs, attachment state
+and targets with the pre-edit snapshot before writing another affected block. Verify both content
+and comments before calling the edit complete. If a thread loses its anchor, stop further writes
+and report detachment separately from deletion. Do not repost or roll back without authorization;
+if recovery is requested, verify both content and threads.
+
 ## Verify the delivered content
 
 Read back the resulting document. For a new document or a full conversion, compare the whole content

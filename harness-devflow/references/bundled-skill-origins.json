@@ -12,16 +12,16 @@
       "scripts/collect_evidence.py": "f05fca69d8b941f7ea42452a15a566f88b9c85257a9f9704e61f3a5730860df2"
     },
     "server-tech-design": {
-      "SKILL.md": "075240f2d994b12fd372bbc18718cbabf507badfbe074c2531af389d30651651",
-      "evals/cases.json": "068cba7a0af5bf1df7e8fdbebe5d34e6bac02cdcd3576dc5a904cdf83bfda58d",
-      "references/delivery.md": "d3566c7a4ff3f604d71a689d84d9c5b83bbf4a682449f6b726b87c5ef0252571",
+      "SKILL.md": "305c5d95c225d5dc58bcee90aa76e2429d82430b5f42743e6d00a50cc17bfa10",
+      "evals/cases.json": "40a051ae95aa11f310ef0d6a92f40dfec7d692d0d4b31f3a1c27a13889507050",
+      "references/delivery.md": "32d8b880aa980f7114cc5ef9812845c698864ef316945e20b831291a3c8ebfb0",
       "references/diagram-checks.md": "19276ed04d9abbe6996471ff306fe416205dc1bec34785218e00c0ecfaf7ae1c",
-      "references/evaluation.md": "5ad0613de67f2a435e007a52fcca47d109b973c3041af727e0492df4bebe07ea",
-      "references/first-delivery-review.md": "31d87077e282f2beaaec2668287ca4d1c2e8761939dfb4713b9712d38ea32e21",
+      "references/evaluation.md": "93bce82a1b2db1f9dd3712905a57b4c17d8d743a96870d1b3dcc13de44434c3d",
+      "references/first-delivery-review.md": "695afd326c5f8113cad9cb5aa5ea5cfd4ecae1e6150e6a0145959be3d3f3ed11",
       "references/recon-inputs.md": "7f299e0de64d4dcd91146619f4994ceeebb23d31cda79e3da55257145d73bfc3",
       "references/review-checklist.md": "384e25a268ba03e73143aefd6ad1395bfbf6d3e79ee5a6b44347f47796db947c",
       "references/review-output.md": "4e78c0e53c793af8b564fe18126b5d4e91e7c1e5c1ca88a27169c1d9146e350a",
-      "references/section-guide.md": "9fabc6e4177aa86f14addec868ef4fa35f92c6766c6a97bcfbccfec8feb27c7f",
+      "references/section-guide.md": "e77cdec9318ce2f13fe0f59f5a399d09d8f1005d67f97bc052f57002a686294f",
       "references/template.md": "0d1f7cb4cf479771abbe4aa59ecf433a66279b8e9a7645bd91e27a155ae5a27c",
       "references/writing-style.md": "d1798ed5514c63e6ea370ce2b556f84d614994a44b8e09f946dab448f253c7ac"
     }

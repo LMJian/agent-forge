@@ -91,6 +91,24 @@ Explain each field in one primary place. A small payload example can clarify enc
 comments and illustrative values are not a copy-paste production JSON payload. These concerns belong
 in their owning sections and do not require separate chapters, repeated tables or a second checklist.
 
+### Field deltas
+
+For each changed interface or storage contract, say which wire schema (such as PB/IDL), table,
+key format or value shape changes and which does not. Give a compact delta table in the owning
+section; use these columns or a project equivalent:
+
+| Field path | Type, optionality, units | Change | Source or rule |
+|---|---|---|---|
+| `request.kind` | required `string` | Existing field, new allowed value | Caller uses `notification`. No new wire field. |
+| `meta.recorded_at` | required `int64`, ms | Existing field, new mapping | Input occurrence time, not receipt time. |
+| `data.title` | optional `string` | New field in the category's payload | Copied from the input title. Not a table column. |
+
+Mark removals and same-signature behavior changes where applicable. Include affected fields and
+reuse likely to be mistaken for additions, not the whole unchanged schema. The table shows what
+changes; a nested type or schema still shows the shape where it matters. For reused configuration,
+name the existing owner, key or code default that governs behavior. Mark proposed or undecided
+values separately. Do not add a delta table for wording-only edits or unaffected contracts.
+
 ## Monitoring: define metrics and their meaning
 
 Start with the operations whose failure matters. Use counters for requests, completions, and failures,

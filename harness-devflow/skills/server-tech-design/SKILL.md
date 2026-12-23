@@ -94,11 +94,14 @@ and choices where they apply in the current design or in an applicable existing 
 Mark unanswered questions and the behavior they affect as open. In a review-only task, report those
 gaps as findings when relevant and follow the requested review scope.
 
-When the design will guide implementation, make new, changed and removed interfaces and storage
-explicit before coding. Include affected callers/services, actual request/response behavior, stored
-fields/keys and their lifecycle; state when interfaces or storage are unchanged. Explain why existing
-mechanisms cannot meet the requirement before proposing more state, retries or recovery logic.
-Use concrete contracts and update affected flows/diagrams, not a vague progress notice.
+Before adding configuration, state, an index, or retry/recovery logic, trace the existing mechanism
+and defaults. Reuse what meets the requirement. Include a new mechanism only when you can name the
+gap it fills. Label proposed values and keep unresolved or later requirements out of the agreed scope.
+
+For changed interface or storage contracts, give an explicit [field-delta table](references/section-guide.md#field-deltas)
+per affected contract. Distinguish field additions from new values, mappings or behavior on reused
+fields. State whether wire schemas, tables, keys or value shapes change. Keep the caller, lifecycle
+and affected flow explicit; say when interfaces or storage are unchanged.
 
 Obtain explicit user approval of material API, storage or core-flow changes before their implementation,
 including deviations discovered during coding or review fixes. Reuse prior approval for unchanged scope;
@@ -127,8 +130,9 @@ Use the simplest representation that answers the reader's questions for a small 
 ### 3. Draft at the right depth
 
 Read [writing-style.md](references/writing-style.md) for drafting or readability work. Lead with the
-conclusion and the main flow. Define easily confused concepts and their relationship before relying on
-them. Prefer a focused diagram when it reduces explanation; place details where the reader needs them.
+conclusion and the main flow. Keep the baseline to what exists, what is missing, and what stays
+unchanged; leave historical tracing in recon unless it changes a decision. Let the diagram carry
+the call order. Explain decisions and exceptions in prose rather than repeating the diagram.
 
 Use one primary explanation for a concept, contract, or failure rule. Annotated schema, field tables,
 and examples have different purposes. Follow the [contract representation guidance](references/section-guide.md#sources-of-truth-and-contracts)
@@ -168,7 +172,9 @@ clean document to demonstrate effort. Stop when the requested checks and authori
 Deliver new design documents as Lark/Feishu documents by default. Follow
 [delivery.md](references/delivery.md) for capability checks, publication boundaries, content readback,
 and a saved local `.md` fallback. Explicit user destinations and required Harness artifact contracts
-take precedence. Preserve existing documents' locations and user annotations during in-place edits.
+take precedence. Preserve existing documents' locations. Before editing an existing online document,
+check the affected comment anchors and follow
+[Protect review annotations](references/delivery.md#protect-review-annotations).
 Check diagrams using [diagram-checks.md](references/diagram-checks.md): report source generation,
 syntax checking and visual inspection separately. An unavailable renderer leaves an explicit verification
 gap; it does not authorize installation, GUI use or unrelated publication. Read back final affected content.

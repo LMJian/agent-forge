@@ -46,6 +46,10 @@ decision. The established failure path should remain usable while the cancellati
 `first-delivery-cross-service` checks whether the opening of the first artifact explains the module
 dependencies, interaction sequence, and Spec and Plan without relying on later chapters. It also
 checks consistency with the effective baseline, accepted decisions, and open items.
+`first-delivery-contract-deltas` checks the first draft for an economical main flow, field-delta
+classification, reuse of proven defaults, and a concrete filter example.
+`delivery-protect-comment-anchors` checks the pre-edit decision and abnormal readback separately.
+An accurate body is not a pass if the original comment no longer has an anchor.
 `repair-three-dimensions` checks whether one whole-scope repair fixes background/scope, reader
 explanation/Chinese language and unresolved-item coverage together. Use the first result before any
 maintainer hint; later corrections are a separate result, not a retroactive first-pass success.
