@@ -1,6 +1,6 @@
 ---
 name: release
-description: "Active Harness release/deploy actions only. Skip Q&A. Readiness alone never permits deployment."
+description: "Active Harness release only. Skip Q&A. Assess readiness or deploy with explicit authorization."
 ---
 
 # Release readiness and deployment

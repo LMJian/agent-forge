@@ -391,9 +391,10 @@ def handoff(workflow, output: str) -> dict:
 
 
 def inspect(workflow) -> dict:
-    with file_lock(workflow.lock_path):
-        state = workflow.load(active=False, config_check=False)
+    def render(state):
         code = vcs.fingerprint(workflow.root)
         summary = workflow.summary(state, code=code)
         data = packet(workflow, state, summary, with_context=False, code=code)
         return {**summary, "diagnostics": data["diagnostics"], "action": data["action"]}
+
+    return workflow.read_status(render)

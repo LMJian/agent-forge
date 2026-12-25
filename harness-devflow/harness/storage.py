@@ -68,11 +68,12 @@ def verify_snapshots(root: Path, entries: list[dict]) -> None:
 
 
 @contextlib.contextmanager
-def file_lock(path: Path, timeout: float = 5):
+def file_lock(path: Path, timeout: float = 5, *, read_only: bool = False):
     """OS releases the lock even after process death; never delete its inode."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a+b") as stream:
-        if stream.tell() == 0:
+    if not read_only:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("rb" if read_only else "a+b") as stream:
+        if not read_only and stream.tell() == 0:
             stream.write(b"0")
             stream.flush()
         deadline = time.monotonic() + timeout
@@ -81,10 +82,11 @@ def file_lock(path: Path, timeout: float = 5):
                 if os.name == "nt":
                     import msvcrt
                     stream.seek(0)
-                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBRLCK if read_only else msvcrt.LK_NBLCK, 1)
                 else:
                     import fcntl
-                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    mode = fcntl.LOCK_SH if read_only else fcntl.LOCK_EX
+                    fcntl.flock(stream.fileno(), mode | fcntl.LOCK_NB)
                 break
             except (BlockingIOError, OSError) as error:
                 if time.monotonic() >= deadline:

@@ -281,9 +281,22 @@ class Workflow:
                 "waves": state["waves"], "modules": state["modules"],
                 "state_file": str(self.path), "artifact_directory": str(self.directory / "artifacts")}
 
+    def read_status(self, render) -> dict:
+        """Read without creating a task directory or lock, even for an unknown ID."""
+        def snapshot():
+            return render(self.load(active=False, config_check=False))
+
+        # start publishes state atomically. The first subsequent writer creates a
+        # permanent lock before any change. Re-read under it if it appeared meanwhile.
+        if not self.lock_path.exists():
+            result = snapshot()
+            if not self.lock_path.exists():
+                return result
+        with file_lock(self.lock_path, read_only=True):
+            return snapshot()
+
     def status(self) -> dict:
-        with file_lock(self.lock_path):
-            return self.summary(self.load(active=False, config_check=False))
+        return self.read_status(self.summary)
 
     def bind_branch(self, reason: str) -> dict:
         """Attach a newly named host branch without changing the verified code identity."""

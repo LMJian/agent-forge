@@ -56,6 +56,9 @@
     "test_profiles.ProfileTests.test_release_decisions_block_unapproved_and_stale_deployments"
   ],
   "recovery": [
+    "test_session_eval.SessionEvalTests.test_unknown_task_status_never_creates_a_run",
+    "test_session_eval.SessionEvalTests.test_status_leaves_new_and_locked_tasks_unchanged",
+    "test_session_eval.SessionEvalTests.test_status_rechecks_snapshot_if_first_writer_arrives_during_read",
     "test_host_execution.PortableExecutionTests.test_autonomous_batch_preserves_successful_prefix_on_invalid_result",
     "test_host_execution.PortableExecutionTests.test_completed_bridge_with_timed_out_command_requires_reconciliation",
     "test_host_execution.PortableExecutionTests.test_handoff_reconstructs_next_task_in_a_fresh_runtime_instance",

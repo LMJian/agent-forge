@@ -1,6 +1,6 @@
 ---
 name: intake
-description: "Active Harness intake only. Define acceptance, feasibility, scope and tasks."
+description: "Active Harness 需求分析与验收条件. Define acceptance criteria, scope, feasibility and tasks."
 ---
 
 # Requirement intake

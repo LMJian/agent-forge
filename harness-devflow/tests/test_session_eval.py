@@ -23,6 +23,68 @@ class SessionEvalTests(unittest.TestCase):
                     self.assertEqual(state["stages"][expected]["status"], "pending")
                     self.assertFalse(state["runs"])
 
+    def test_unknown_task_status_never_creates_a_run(self):
+        import subprocess
+        import sys
+        from harness.engine import Workflow
+        from harness.model import HarnessError
+        with tempfile.TemporaryDirectory() as dirname:
+            for case in ("f", "l"):
+                root = Path(dirname) / case
+                sessions.prepare(case, root)
+                missing = Workflow(root, "unknown")
+                result = subprocess.run([sys.executable, "-B", str(sessions.ROOT / "scripts/harness.py"),
+                                         "--repo", str(root), "--task", "unknown", "status"],
+                                        text=True, capture_output=True, timeout=20)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("state.json", result.stderr)
+                with self.assertRaises(HarnessError):
+                    missing.status()
+                self.assertFalse(missing.directory.exists())
+                if case == "f":
+                    self.assertFalse((root / ".harness").exists())
+
+    def test_status_leaves_new_and_locked_tasks_unchanged(self):
+        from harness import guidance
+        from harness.engine import Workflow
+        from harness.storage import file_lock
+        with tempfile.TemporaryDirectory() as dirname:
+            root = Path(dirname) / "review"
+            sessions.prepare("l", root)
+            w = Workflow(root, "price")
+            original = w.path.read_bytes()
+            self.assertFalse(w.lock_path.exists())
+            for inspect in (guidance.inspect, Workflow.status):
+                self.assertEqual(inspect(w)["current_stage"], "review")
+                self.assertFalse(w.lock_path.exists())
+            with file_lock(w.lock_path):
+                before = w.lock_path.stat()
+            for inspect in (guidance.inspect, Workflow.status):
+                self.assertEqual(inspect(w)["current_stage"], "review")
+            after = w.lock_path.stat()
+            self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
+            self.assertEqual(w.path.read_bytes(), original)
+
+    def test_status_rechecks_snapshot_if_first_writer_arrives_during_read(self):
+        from unittest.mock import patch
+        from harness import guidance
+        from harness.engine import Workflow
+        with tempfile.TemporaryDirectory() as dirname:
+            root = Path(dirname) / "intake"
+            sessions.prepare("b", root)
+            w = Workflow(root, "price")
+            writer = Workflow(root, "price")
+            summary = w.summary
+
+            def race(state, **kwargs):
+                if not w.lock_path.exists():
+                    writer.abort("Stop after intake")
+                return summary(state, **kwargs)
+
+            with patch.object(w, "summary", side_effect=race) as read:
+                self.assertEqual(guidance.inspect(w)["status"], "aborted")
+                self.assertEqual(read.call_count, 2)
+
     def test_scoring_preserves_wrong_owner_and_unknown_cases(self):
         env = dict(host="local", model="fixture", version="1", package_sha256="a" * 64, neighbors=[])
         observations = [
@@ -50,5 +112,7 @@ class SessionEvalTests(unittest.TestCase):
                 prefix = metadata[name][:48].lower()
                 self.assertIn("active", prefix)
                 self.assertIn("harness", prefix)
-        self.assertIn("standalone", metadata["implement"].lower())
+        self.assertIn("standalone", metadata["implement"][:48].lower())
+        self.assertIn("Q&A", metadata["release"][:48])
+        self.assertIn("验收", metadata["intake"][:48])
         self.assertIn("readiness", metadata["release"].lower())

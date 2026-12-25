@@ -19,6 +19,7 @@ DeepSeek users see [DSH](../../references/dsh-host.md).
 - Read project instructions. Preserve the goal, acceptance, endpoint and existing edits.
   Stay on the current branch. Creating or switching a development branch, naming a detached
   checkout or using another worktree needs [explicit consent](../../references/branch-consent.md).
+- Read-only → `doctor` for setup, `status` with the saved task ID for progress. Never guess IDs.
 - Existing task → `next`. Reuse its profile and decisions. New project → `init` if needed,
   configure actual checks/adapters, then `doctor`. Git needs an initial commit.
 - New development → `start --goal ... --next`. For a small local Codex fix use one module.
@@ -34,7 +35,7 @@ DeepSeek users see [DSH](../../references/dsh-host.md).
 ## Work packet
 
 Follow the latest `action`. Read the current `skill` and needed or changed `inputs` and
-`references`. Use `context --all` for missing history, `status` for read-only inspection.
+`references`. Use `context --all` for missing history.
 Codex computes the plan from accepted intake tasks and stops at selected approvals.
 
 Run `design-check` against the pinned baseline before planning and as work evolves.
