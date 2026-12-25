@@ -112,6 +112,14 @@ class CodexFlowTests(RepoCase):
         with self.assertRaisesRegex(HarnessError, "check boundary"):
             quality.validate_intake(self.flow, self.flow.load(), self.details, [str(self.artifact)])
 
+    def test_packet_names_actual_regressions_without_claiming_results(self):
+        packet = self.cli("next")
+        self.assertEqual(packet["engineering"]["eligible_regressions"], ["unit"])
+        self.assertEqual(packet["engineering"]["measured_areas"], {})
+        self.assertFalse(packet["professional_method"]["required"])
+        self.assertEqual(packet["result_template"]["details"]["engineering"]["minimal_change"]["checks"], [])
+        self.assertFalse(self.flow.load()["runs"])
+
     def test_intake_packet_exposes_a_submit_ready_result_shape(self):
         template = self.cli("next")["result_template"]
         self.assertEqual(template["findings"], [])
@@ -192,6 +200,28 @@ class CodexFlowTests(RepoCase):
         self.assertIn("Submission recorded", error["error"])
         self.assertEqual(self.flow.load()["stages"]["intake"]["status"], "done")
         self.assertEqual(self.cli("next")["stage"], "implement")
+
+    def test_summary_hashes_completed_check_inputs_once_and_discards_them(self):
+        control, receipt = self.controlled_module(reusable=True)
+        self.verify_module("core", receipt)
+        self.cli("submit", "--result", str(self.body("implement")))
+        for stage in ("review", "integration"):
+            self.cli("verify")
+            self.cli("submit", "--result", str(self.body(stage)))
+        with patch.object(vcs, "content_fingerprint", wraps=vcs.content_fingerprint) as inputs, \
+                patch.object(vcs, "fingerprint", wraps=vcs.fingerprint) as code:
+            result = self.flow.status()
+            self.assertEqual((result["status"], result["test_progress"]["passed"]), ("complete", 1))
+            self.assertEqual((inputs.call_count, code.call_count), (1, 1))
+            control.write_text("changed ignored context")
+            self.assertEqual(self.flow.status()["status"], "stale")
+            self.assertEqual((inputs.call_count, code.call_count), (2, 2))
+
+    def test_pending_cases_need_no_repository_scan_until_evidence_exists(self):
+        self.intake()
+        with patch.object(vcs, "fingerprint", wraps=vcs.fingerprint) as code:
+            self.assertEqual(self.cli("test-progress")["pending"], 1)
+            code.assert_not_called()
 
     def test_read_only_packets_share_one_worktree_snapshot_per_request(self):
         self.implement()

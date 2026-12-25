@@ -215,6 +215,35 @@ class ExistingChangesTests(RepoCase):
         report = self.flow.report_for(self.flow.load(), "review")
         self.assertEqual(report["checks"], [newest["id"]])
 
+    def test_task_load_reads_branch_and_repository_together_and_rechecks_each_time(self):
+        self.start_review()
+        self.git("tag", "feature/example")
+        with patch.object(vcs, "git", wraps=vcs.git) as calls:
+            self.assertEqual(self.flow.load()["branch"], "feature/example")
+        self.assertEqual(calls.call_count, 1)
+        self.git("checkout", "-b", "other")
+        with self.assertRaisesRegex(HarnessError, "owning checkout"):
+            self.flow.load()
+        self.assertEqual(self.flow.load(branch_check=False)["branch"], "feature/example")
+
+    def test_reusable_inputs_keep_legacy_digest_with_deleted_and_large_files_and_links(self):
+        from hashlib import sha256
+        (self.root / "base.py").unlink()
+        self.write(" payload", "x" * (1024 * 1024 + 3))
+        (self.root / "dangling").symlink_to("not-present")
+        names = vcs.git(self.root, "ls-files", "--cached", "--others", "--exclude-standard", "-z",
+                        "--", ".", *vcs.EXCLUDES, strip=False)
+        expected = sha256()
+        for name in sorted(set(names.split("\0")) - {"", "base.py"}):
+            path = self.root / name
+            expected.update(os.fsencode(name) + b"\0")
+            if name == "dangling":
+                expected.update(b"link\0not-present\0")
+            else:
+                expected.update(b"exec\0" if path.stat().st_mode & 0o111 else b"file\0")
+                expected.update(sha256(path.read_bytes()).digest())
+        self.assertEqual(vcs.content_fingerprint(self.root), expected.hexdigest())
+
     def test_content_identity_tracks_modes_and_preserves_unusual_filenames(self):
         self.write(" leading name.txt", "same bytes\n")
         before = vcs.content_fingerprint(self.root)

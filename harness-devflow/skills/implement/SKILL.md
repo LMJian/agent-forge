@@ -1,6 +1,6 @@
 ---
 name: implement
-description: "Active Harness tasks only. Skip standalone edits. Implement and verify the assigned module."
+description: "Active Harness implementation. Skip standalone edits. Follow assigned module work from the saved packet."
 ---
 
 # Module implementation

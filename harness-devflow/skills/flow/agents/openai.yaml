@@ -1,0 +1,4 @@
+interface:
+  display_name: "Harness Devflow"
+  short_description: "启动、恢复或只读查看已有的 Harness 研发任务"
+  default_prompt: "Use $harness-devflow:flow to inspect the saved state of my Harness task and show me the next step."

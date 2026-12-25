@@ -50,7 +50,8 @@ def validate_assessment(state, details, planned=None):
         nonempty(item["reason"], f"engineering.{area}.reason (changed boundary, workload or why not applicable)")
         names = strings(item["checks"], f"engineering.{area}.checks", empty=True)
         require(area != "minimal_change" or names, "minimal_change needs a preserved-behavior regression check")
-        require(set(names) <= set(final_checks), f"engineering.{area} must use configured final review checks")
+        require(set(names) <= set(final_checks),
+                f"engineering.{area} must use configured final review checks: {final_checks}")
         for name in names:
             check = state["config"]["checks"][name]
             require(check.get("proof", "component") not in {"static", "build"},

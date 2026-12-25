@@ -43,7 +43,7 @@ and delivery adapter protocols each use their separately documented schema **1**
 
 ```text
 next
-status
+status [--brief | --packet]
 submit --result <stage-result-body.json> [--next]
 plan --tasks <module-to-tasks.json>
 checkpoint --module MODULE --step TASK --summary TEXT --check RUN_ID --artifact PATH
@@ -51,6 +51,10 @@ submit-module MODULE --result <module-result-body.json>
 submit-batch --results <ordered-result-paths.json>
 handoff --output <new-context-packet.json>
 ```
+
+For a quick read use `status --brief` to inspect the goal, action kind, blockers and
+the first few pending task summaries. If `tasks_omitted` is present, request the full packet
+for remaining tasks. Use the complete packet before execution or approval.
 
 `status --packet` previews the current stage, inputs, references and action without entering it.
 Commands in the preview describe future work. Stop after reporting on a read-only request.

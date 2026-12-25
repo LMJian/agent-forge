@@ -1,6 +1,7 @@
 """Small, deterministic work packets for guided and autonomous agents."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
 import uuid
@@ -191,7 +192,15 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
         result["result_template"] = intake_template(state)
     if stage in {"intake", "review"}:
         from .engineering import AREAS
+        config = state["config"]
+        names = config["stage_checks"].get("review", [])
+        checks = {name: config["checks"][name] for name in names}
         result["engineering"] = {"areas": list(AREAS),
+                                 "eligible_regressions": [name for name, check in checks.items()
+                                                          if check.get("proof") not in {"static", "build"}],
+                                 "measured_areas": {name: sorted({bound["area"] for bound in check.get(
+                                     "budget", {}).get("metrics", {}).values()}) for name, check in checks.items()
+                                     if check.get("budget")},
                                  "instruction": "Supply details.engineering with reason and final-review checks per area. minimal_change.checks requires a regression. Other empty checks need an inapplicability reason. Applicable resource areas need measured budgets. Review can reuse an unchanged intake assessment."}
         if state.get("observation"):
             result["engineering"]["instruction"] += (
@@ -216,6 +225,10 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
         if mapped == stage and with_context:
             from .capabilities import selection
             result["professional_method"] = {"slot": slot, **selection(workflow, state, slot)}
+            if slot == "recon":
+                bound = state["workflow"]["capabilities"][slot] not in {"auto", "builtin"}
+                prepared = slot in state["stages"][stage].get("capabilities", {})
+                result["professional_method"]["required"] = bound or prepared
     completion = (command(workflow, "plan", "--tasks", "<tasks.json>") if stage == "plan" else
                   command(workflow, "submit", "--result", "<result.json>", "--next"))
     if stage == "implement":
@@ -390,13 +403,33 @@ def handoff(workflow, output: str) -> dict:
     return {"output": str(target), "instruction": "This exports Harness project evidence, not the Codex chat. Resume or move the chat with Codex's native tools; run next in the owning checkout to revalidate."}
 
 
-def inspect(workflow, *, full_packet=False) -> dict:
+def brief_preview(data):
+    fields = ("task", "goal", "stage", "status", "skill", "module", "worktree", "acceptance", "review_context")
+    result = {**{key: data[key] for key in fields if key in data}, "read_only": True,
+              "action": data["action"]["kind"], "blockers": data["diagnostics"]["blockers"]}
+    if "tasks" in data:
+        tasks = data["tasks"]
+        result["tasks"] = []
+        for task in tasks[:5]:
+            item = {k: task[k] for k in ("id", "summary", "verification", "acceptance") if k in task}
+            if len(json.dumps(item, ensure_ascii=False).encode()) > 1024:
+                break
+            result["tasks"].append(item)
+        if len(tasks) > len(result["tasks"]):
+            result["tasks_omitted"] = len(tasks) - len(result["tasks"])
+            result["more"] = "status --packet"
+    return result
+
+
+def inspect(workflow, *, full_packet=False, brief=False) -> dict:
     def render(state):
         if full_packet:
             return {**packet(workflow, state), "read_only": True}
         code = vcs.fingerprint(workflow.root)
         summary = workflow.summary(state, code=code)
         data = packet(workflow, state, summary, with_context=False, code=code)
+        if brief:
+            return brief_preview(data)
         return {**summary, "diagnostics": data["diagnostics"], "action": data["action"]}
 
     return workflow.read_status(render)

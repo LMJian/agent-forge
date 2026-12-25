@@ -1,11 +1,10 @@
 ## Harness Devflow
 
-Use the installed `harness-devflow:flow` Skill first when the user selects Harness
-or resumes a task owned by Harness. For a named project task, check
-`.harness/runs/<id>/state.json` directly. Normal file searches can omit hidden
-or ignored runs. Skip Harness for other workflows, unrelated questions, writing,
-translations and standalone edits.
+When the user selects Harness or asks to resume a specific project task, check ownership
+first. For a named task, look for `.harness/runs/<id>/state.json` directly because ordinary
+searches may omit it. Skip Harness for other owners, general questions and standalone edits.
 
-For Harness inspection, proposals or read-only requests, use `doctor` for setup or
-`status --packet` for a saved task. Report the result and stop. Even on resume,
-`next` writes state and requires permission to advance. Respect the user's file scope.
+For a Harness task, read the installed `harness-devflow:flow` Skill before investigating
+the code. For inspection use `doctor` for setup or `status --brief` for the saved goal
+and current action. Use `status --packet` for full evidence. Stop after answering.
+Even on resume, `next` writes task state and requires authorization to advance.

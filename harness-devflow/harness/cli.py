@@ -132,7 +132,9 @@ def parser() -> argparse.ArgumentParser:
     collect.add_argument("--scope", action="append", default=[])
     collect.add_argument("--keyword", action="append", default=[])
     status = commands.add_parser("status", help="Inspect a task without advancing it")
-    status.add_argument("--packet", action="store_true", help="Preview the full current work packet without writing")
+    previews = status.add_mutually_exclusive_group()
+    previews.add_argument("--brief", action="store_true", help="Read goal, current action and blockers without advancing")
+    previews.add_argument("--packet", action="store_true", help="Preview the full current work packet without writing")
     commands.add_parser("next", help="Advance the task and return a packet (writes state)")
     for name in ("merge-wave", "gate"):
         commands.add_parser(name)
@@ -373,7 +375,7 @@ def execute(args: argparse.Namespace) -> dict:
     if cmd == "configure-flow":
         return w.configure_flow(selected_options(args), args.reason)
     if cmd == "status":
-        return guidance.inspect(w, full_packet=args.packet)
+        return guidance.inspect(w, full_packet=args.packet, brief=args.brief)
     if cmd == "design-check":
         from .design_guard import check
         return check(w, args.output, args.proposal)
@@ -526,7 +528,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         result = execute(args)
-        print(json.dumps(result, indent=2, ensure_ascii=False))
+        # Keep interactive output legible. Agents and adapters consume the same fields as compact JSON.
+        formatting = {"indent": 2} if sys.stdout.isatty() else {"separators": (",", ":")}
+        print(json.dumps(result, ensure_ascii=False, **formatting))
         if args.command == "mr-status" and result["status"] != "passed":
             return 1
         if args.command == "design-check" and result.get("status") == "blocked":

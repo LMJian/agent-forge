@@ -83,5 +83,56 @@
     "test_short_route.ShortRouteTests.test_approval_stops_preparation",
     "test_short_route.ShortRouteTests.test_failed_followup_advises_resume_instead_of_resubmission",
     "test_short_route.ShortRouteTests.test_changed_report_is_not_attached_to_passing_checks"
+  ],
+  "host_entry": [
+    "test_prompt_route.PromptRouteTests.test_selection_uses_fixed_text_without_prompt_or_local_details",
+    "test_prompt_route.PromptRouteTests.test_no_advice_for_other_owners_discussion_or_quoted_examples",
+    "test_prompt_route.PromptRouteTests.test_implicit_resume_requires_named_live_task_in_this_repository",
+    "test_prompt_route.PromptRouteTests.test_subject_and_intent_may_be_separated_but_ambiguous_owners_are_not_probed",
+    "test_prompt_route.PromptRouteTests.test_real_session_prompts_and_near_misses",
+    "test_prompt_route.PromptRouteTests.test_transfer_prompts_include_read_only_resume_without_advancing",
+    "test_prompt_route.PromptRouteTests.test_no_local_probe_when_the_user_disallows_file_access",
+    "test_prompt_route.PromptRouteTests.test_all_plugin_prompts_name_the_workflow",
+    "test_prompt_route.PromptRouteTests.test_read_only_questions_and_opt_out_are_distinct",
+    "test_prompt_route.PromptRouteTests.test_host_command_is_isolated_and_fails_silent",
+    "test_prompt_route.BriefPacketTests.test_brief_excludes_extensions_and_marks_omitted_tasks",
+    "test_prompt_route.BriefPacketTests.test_packet_shortens_preview_and_preserves_phase_and_blockers",
+    "test_distribution.DistributionTests.test_only_the_packaged_advisory_is_allowed"
+  ],
+  "host_metrics": [
+    "test_host_matrix.HostMatrixTests.test_prepare_does_not_inherit_a_callers_git_index",
+    "test_host_matrix.HostMatrixTests.test_original_transfer_set_and_four_stable_anchors",
+    "test_host_matrix.HostMatrixTests.test_preserve_split_model_identity_and_changed_files",
+    "test_host_matrix.HostMatrixTests.test_only_compare_completed_pairs_with_the_same_metric",
+    "test_host_matrix.HostMatrixTests.test_copied_jsonl_or_reused_session_id_cannot_form_independent_pairs",
+    "test_host_matrix.HostMatrixTests.test_invalid_model_labels_are_redacted_and_model_aliases_cannot_count_twice",
+    "test_host_matrix.HostMatrixTests.test_foreign_malformed_and_missing_evidence_cannot_score",
+    "test_host_trials.HostTrialsTests.test_correction_keeps_first_failure_and_uses_invocation_order",
+    "test_host_trials.HostTrialsTests.test_no_read_is_not_a_hook_hit_or_a_self_report",
+    "test_host_trials.HostTrialsTests.test_same_name_neighbor_is_not_the_plugin_and_other_version_is_uncertain",
+    "test_host_trials.HostTrialsTests.test_cache_version_conflict_cannot_be_overridden_by_root",
+    "test_host_trials.HostTrialsTests.test_backup_and_variable_prefixed_paths_are_not_confirmed",
+    "test_host_trials.HostTrialsTests.test_explicit_install_root_and_two_entries_in_one_command",
+    "test_host_trials.HostTrialsTests.test_literal_skill_assignment_must_be_read_by_the_same_command",
+    "test_host_trials.HostTrialsTests.test_early_ambiguity_survives_later_confirmation_but_not_the_reverse",
+    "test_host_trials.HostTrialsTests.test_explicit_missing_file_then_correct_read_is_observable",
+    "test_host_trials.HostTrialsTests.test_incomplete_turn_and_pending_commands_are_unknown",
+    "test_host_trials.HostTrialsTests.test_no_raw_trace_in_score_and_memory_probe_counted_once_even_on_failure"
+  ],
+  "large_project": [
+    "test_long_task.LongTaskTests.test_oracle_catches_each_missing_fix_despite_passing_public_suite",
+    "test_long_task.LongTaskTests.test_signature_changes_fail_even_with_all_144_outputs_matching",
+    "test_long_task.LongTaskTests.test_marker_from_baseline_cannot_turn_a_failure_green",
+    "test_long_task.LongTaskTests.test_fixture_commands_ignore_inherited_git_paths_and_configuration",
+    "test_long_task.LongTaskTests.test_passing_tests_without_a_regression_do_not_count",
+    "test_long_task.LongTaskTests.test_snapshot_excludes_installed_packages_external_links_and_build_data",
+    "test_long_task.LongTaskTests.test_real_cli_replay_resumes_twice_and_rechecks_stale_completions"
+  ],
+  "execution_cost": [
+    "test_codex_flow.CodexFlowTests.test_packet_names_actual_regressions_without_claiming_results",
+    "test_codex_flow.CodexFlowTests.test_summary_hashes_completed_check_inputs_once_and_discards_them",
+    "test_codex_flow.CodexFlowTests.test_pending_cases_need_no_repository_scan_until_evidence_exists",
+    "test_efficiency.ExistingChangesTests.test_task_load_reads_branch_and_repository_together_and_rechecks_each_time",
+    "test_efficiency.ExistingChangesTests.test_reusable_inputs_keep_legacy_digest_with_deleted_and_large_files_and_links"
   ]
 }

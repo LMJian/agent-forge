@@ -1,11 +1,12 @@
 {
   "name": "harness-devflow",
-  "version": "1.4.2",
-  "description": "Codex development workflow with early feasibility probes, automated verification and acceptance evidence.",
+  "version": "1.5.0",
+  "description": "Start or resume Harness Devflow tasks from saved project state, review changes and verify delivery.",
   "author": {
     "name": "Harness Devflow contributors"
   },
   "skills": "./skills/",
+  "hooks": "./hooks/codex.json",
   "interface": {
     "displayName": "Harness Devflow",
     "shortDescription": "\u9762\u5411 Codex \u7684\u7cbe\u7b80\u7814\u53d1\u4e0e\u9a8c\u8bc1\u6d41\u7a0b",
@@ -17,9 +18,9 @@
       "Write"
     ],
     "defaultPrompt": [
-      "\u4f7f\u7528 Codex \u7cbe\u7b80\u6d41\u7a0b\u63a8\u8fdb\u9700\u6c42\uff0c\u5148\u9a8c\u8bc1\u5173\u952e\u53ef\u884c\u6027\uff0c\u518d\u5b9e\u73b0\u5e76\u81ea\u6d4b",
-      "\u67e5\u770b\u5f53\u524d\u7814\u53d1\u6d41\u7a0b\u5e76\u7ee7\u7eed",
-      "\u5ba1\u67e5\u5f53\u524d\u53d8\u66f4\u5e76\u8fd0\u884c\u914d\u7f6e\u7684\u9a8c\u8bc1"
+      "\u7528 Harness Devflow \u542f\u52a8\u7814\u53d1\u4efb\u52a1\uff0c\u5148\u68c0\u67e5\u524d\u7f6e\u6761\u4ef6\u548c\u5173\u952e\u98ce\u9669",
+      "\u7528 Harness \u53ea\u8bfb\u67e5\u770b\u5df2\u4fdd\u5b58\u7684\u4efb\u52a1\u548c\u4e0b\u4e00\u6b65",
+      "\u7528 Harness \u5ba1\u67e5\u5f53\u524d\u53d8\u66f4\u5e76\u8fd0\u884c\u5df2\u914d\u7f6e\u7684\u9a8c\u8bc1"
     ]
   },
   "keywords": [

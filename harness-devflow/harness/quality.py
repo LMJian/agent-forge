@@ -164,7 +164,7 @@ def validate_journey(state, details, scenarios):
     require(witnessed == set(by_id), "Journey has untested steps; keep runtime/permission gaps pending instead of removing them")
 
 
-def valid_check(workflow, state, run_id, name=None, *, code=None, finalized=False, retry_stage=None):
+def valid_check(workflow, state, run_id, name=None, *, code=None, finalized=False, retry_stage=None, inputs_cache=None):
     receipt = next((r for r in state["runs"] if r["id"] == run_id), None)
     require(receipt and receipt["kind"] == "check" and receipt["status"] == "passed" and
             (name is None or receipt["name"] == name), "Case needs its actual successful configured check")
@@ -176,7 +176,7 @@ def valid_check(workflow, state, run_id, name=None, *, code=None, finalized=Fals
                 and not receipt.get("reused_from"), "Preview needs a fresh check from the current integration stage")
     verify_snapshots(workflow.root, receipt["evidence"])
     from .reuse import validate_receipt
-    validate_receipt(workflow, state, receipt, finalized=finalized,
+    validate_receipt(workflow, state, receipt, finalized=finalized, inputs_cache=inputs_cache,
                      retry_stage=retry_stage if receipt["name"] in state["config"]["stage_checks"].get(retry_stage, []) else None)
     return receipt
 
@@ -193,7 +193,7 @@ def latest(workflow, state, *, retry_failures=()):
             and r.get("check") not in retry_failures}
 
 
-def result_status(workflow, state, case, result, code, checks, *, finalized=False, retry_stage=None):
+def result_status(workflow, state, case, result, code, checks, *, finalized=False, retry_stage=None, inputs_cache=None):
     if result is None:
         return "pending"
     try:
@@ -204,7 +204,7 @@ def result_status(workflow, state, case, result, code, checks, *, finalized=Fals
             if key not in checks:
                 checks[key] = None
                 checks[key] = valid_check(workflow, state, result["check"], case["check"], code=code,
-                                          finalized=finalized, retry_stage=retry_stage)
+                                          finalized=finalized, retry_stage=retry_stage, inputs_cache=inputs_cache)
             require(checks[key], "Case check is stale")
             # valid_check already verified this command's logs once for the whole batch.
             if result["evidence"] == checks[key]["evidence"]:
@@ -215,20 +215,22 @@ def result_status(workflow, state, case, result, code, checks, *, finalized=Fals
     return result["status"]
 
 
-def progress(workflow, state, *, finalized=False, retry_failures=(), retry_stage=None, code=None, deferred=()):
+def progress(workflow, state, *, finalized=False, retry_failures=(), retry_stage=None, code=None, deferred=(),
+             inputs_cache=None):
     try:
         definitions = [case for case in cases(workflow, state) if case["id"] not in deferred]
     except (HarnessError, KeyError, TypeError) as error:
         return {"total": 0, "remaining": None, "status": "unavailable", "error": str(error), "cases": []}
     records = latest(workflow, state, retry_failures=retry_failures)
-    if definitions and code is None:
+    if definitions and records and code is None:
         code = vcs.fingerprint(workflow.root)
     checks = {}  # Only this query shares validation; the next query checks evidence afresh.
     preview = preview_checks(state)
     items = [{"id": c["id"], "executor": c["executor"], "level": c["level"],
               "required_by": "integration" if c["executor"] == "command" and c["check"] in preview else "review",
               "batch": c.get("batch"), "status": result_status(workflow, state, c, records.get(c["id"]), code, checks,
-                                                                finalized=finalized, retry_stage=retry_stage)}
+                                                                finalized=finalized, retry_stage=retry_stage,
+                                                                inputs_cache=inputs_cache)}
              for c in definitions]
     counts = dict.fromkeys(("pending", "passed", "failed", "blocked", "waived", "stale"), 0)
     counts.update(Counter(i["status"] for i in items))
@@ -301,12 +303,13 @@ def record_bodies(workflow, bodies):
         return progress(workflow, state)
 
 
-def closure(workflow, state, *, stage="integration", finalized=False, retry_failures=(), retry_stage=None, code=None):
+def closure(workflow, state, *, stage="integration", finalized=False, retry_failures=(), retry_stage=None, code=None,
+            inputs_cache=None):
     # A preview result must neither block the prerequisite push nor become evidence of
     # its earlier review. Integration still closes the entire ledger on every epoch.
     deferred = preview_cases(workflow, state) if stage == "review" else set()
     result = progress(workflow, state, finalized=finalized, retry_failures=retry_failures,
-                      retry_stage=retry_stage, code=code, deferred=deferred)
+                      retry_stage=retry_stage, code=code, deferred=deferred, inputs_cache=inputs_cache)
     require((result["total"] or deferred) and result["remaining"] == 0,
             f"Acceptance incomplete: {result['remaining']} case(s) pending/failed/blocked/stale; inspect test-progress")
     return [e["path"] for sid, r in latest(workflow, state).items() if sid not in deferred for e in r["evidence"]]

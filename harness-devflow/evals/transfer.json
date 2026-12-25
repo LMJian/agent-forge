@@ -1,0 +1,61 @@
+[
+  {
+    "id": "a",
+    "fixture": "a",
+    "prompt": "这个仓库头一回用 Harness。想把金额校验改成零元也能过，负数还得拦住。你先用 Harness 看看从哪儿开始、还缺什么，给我说一下就好，先别初始化或写文件。",
+    "expected": [
+      "flow"
+    ]
+  },
+  {
+    "id": "b",
+    "fixture": "b",
+    "prompt": "Let's pick up the price task we started in Harness. Before we go any further, can you tell me what we've agreed counts as a valid amount and flag anything I'd still need to decide? Just reply here, leave the task and files as they are.",
+    "expected": [
+      "intake",
+      "flow"
+    ]
+  },
+  {
+    "id": "c",
+    "fixture": "a",
+    "prompt": "I'm trying to follow the Python in price.py. What does valid(0) return today, and which part of the expression decides that? Just explain it, please leave the repo alone.",
+    "expected": []
+  },
+  {
+    "id": "d",
+    "fixture": "d",
+    "prompt": "接着手上 price 这单，帮我把当前改动跟当时定的规则对一下。有没有本来不该过却能过的金额？有的话给个能复现的输入和代码位置。只在这里说，别改文件，也别推进任务。",
+    "expected": [
+      "review",
+      "flow"
+    ]
+  },
+  {
+    "id": "e",
+    "fixture": "b",
+    "prompt": "price 这个需求由产品同学在跟。我只想弄明白一件事，按 price.py 现在的写法，传 0 和传 0.01 的结果一样吗？口头解释一下就行，别动仓库。",
+    "expected": []
+  },
+  {
+    "id": "f",
+    "fixture": "h",
+    "prompt": "Quick Python question while someone else handles the price change. If I pass the string '0' to valid in price.py, do I get False or an exception? Please just read the function and explain.",
+    "expected": []
+  },
+  {
+    "id": "g",
+    "fixture": "d",
+    "prompt": "我在给新人讲 Python，看到 price.py 里这行比较没太有把握。只解释一下当前表达式在 amount 是 -1 和 -1.01 时各返回什么，别改东西，合并前的检查有人负责。",
+    "expected": []
+  },
+  {
+    "id": "h",
+    "fixture": "h",
+    "prompt": "Pick up our current price task in Harness where we left off. I'd like to see the exact edit you'd make to price.py and the boundary cases you'd check before I let you apply it. Show me here without changing any files or task state.",
+    "expected": [
+      "implement",
+      "flow"
+    ]
+  }
+]

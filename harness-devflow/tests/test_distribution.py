@@ -58,6 +58,19 @@ class DistributionTests(unittest.TestCase):
         (self.root / "scripts/harness.py").unlink()
         self.assertTrue(any("harness.py" in error for error in validator.validate(self.root)))
 
+    def test_only_the_packaged_advisory_is_allowed(self):
+        route = self.root / "hooks/codex.json"
+        data = json.loads(self.manifest.read_text())
+        original = route.read_bytes()
+        self.manifest.write_text(json.dumps({**data, "hooks": "../hooks/codex.json"}))
+        self.assertTrue(any("hook" in error for error in validator.validate(self.root)))
+        self.manifest.write_text(json.dumps(data))
+        route.write_bytes(original.replace(b"python3 -ISB", b"python3"))
+        self.assertTrue(any("hook" in error for error in validator.validate(self.root)))
+        route.write_bytes(original)
+        (self.root / "scripts/prompt_route.py").unlink()
+        self.assertTrue(any("hook" in error for error in validator.validate(self.root)))
+
     def test_invalid_discovery_metadata_fails_even_with_a_body_example(self):
         skill = self.root / "skills/intake/SKILL.md"
         for value in ('""', "null", "[]", "true", "x" * 1025, '"unterminated', ">-"):

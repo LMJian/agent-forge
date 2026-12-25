@@ -72,7 +72,7 @@ def active_use(workflow, state: dict, slot: str) -> dict:
     require(stage["status"] == "running", "Enter the current stage first")
     key = stage.get("capabilities", {}).get(slot)
     use = next((u for u in state.get("capability_uses", []) if u["id"] == key), None)
-    require(use and use["epoch"] == stage["epoch"], "Prepare the capability first")
+    require(use and use["epoch"] == stage["epoch"], f"Prepare the capability first: use-skill {slot} --reason <reason>")
     verify_snapshots(workflow.root, use["source_evidence"])
     return use
 
@@ -171,7 +171,7 @@ def complete(workflow, slot: str, source: str) -> dict:
             details = report.get("details", {})
             require(isinstance(details, dict), "Recon details must be an object")
             request = read_json(Path(use["request"]))
-            require(details.get("phase") == request["readiness_phase"], "Recon readiness must name the requested next phase")
+            require(details.get("phase") == request["readiness_phase"], f"Recon readiness must name the requested next phase: details.phase={request['readiness_phase']}")
             readiness = details.get("readiness")
             require(isinstance(readiness, str) and readiness in {"READY", "READY_WITH_GAPS", "BLOCKED"}, "Invalid recon readiness")
             require((readiness == "BLOCKED") == (report["status"] == "blocked"), "Readiness and capability status disagree")

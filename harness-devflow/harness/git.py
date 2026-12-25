@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import stat
 from pathlib import Path
 import subprocess
 
@@ -17,7 +19,6 @@ def content_fingerprint(root: Path) -> str:
     Submodules are deliberately unsupported for reusable evidence: their checked-out
     dependencies need a separate recursive contract. Delivery still uses fingerprint().
     """
-    import os
     tracked = git(root, "ls-files", "--stage", "-z", "--", ".", *EXCLUDES)
     require(not any(entry.startswith("160000 ") for entry in tracked.split("\0")),
             "Check reuse does not support submodules")
@@ -25,15 +26,21 @@ def content_fingerprint(root: Path) -> str:
     value = hashlib.sha256()
     for name in sorted(set(names.split("\0")) - {""}):
         path = root / name
-        if not path.exists() and not path.is_symlink():
+        try:
+            mode = path.lstat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
             continue  # A deleted tracked file and its committed deletion have identical inputs.
         value.update(name.encode("utf-8", errors="surrogateescape") + b"\0")
-        if path.is_symlink():
+        if stat.S_ISLNK(mode):
             value.update(b"link\0" + os.fsencode(os.readlink(path)) + b"\0")
         else:
-            require(path.is_file(), f"Unsupported check input: {name}")
-            value.update(b"exec\0" if path.stat().st_mode & 0o111 else b"file\0")
-            value.update(hashlib.sha256(path.read_bytes()).digest())
+            require(stat.S_ISREG(mode), f"Unsupported check input: {name}")
+            value.update(b"exec\0" if mode & 0o111 else b"file\0")
+            content = hashlib.sha256()
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    content.update(chunk)
+            value.update(content.digest())
     return value.hexdigest()
 
 
@@ -63,6 +70,15 @@ def common_dir(root: Path) -> str:
     return str((root / git(root, "rev-parse", "--git-common-dir")).resolve())
 
 
+def checkout_identity(root: Path) -> tuple[str | None, str]:
+    """Read both task ownership fields in one Git process, freshly on each load."""
+    output = git(root, "rev-parse", "--git-common-dir", "--symbolic-full-name", "--verify", "HEAD", strip=False)
+    # A directory may contain newlines. Git ref names cannot.
+    directory, _, ref = output.removesuffix("\n").rpartition("\n")
+    require(directory and (ref == "HEAD" or ref.startswith("refs/heads/")), "Cannot verify checkout identity")
+    return (None if ref == "HEAD" else ref.removeprefix("refs/heads/")), str((root / directory).resolve())
+
+
 def head(root: Path) -> str:
     return git(root, "rev-parse", "--verify", "HEAD")
 
@@ -88,7 +104,6 @@ def fingerprint(root: Path) -> str:
         path = root / name
         value.update(name.encode("utf-8", errors="surrogateescape") + b"\0")
         if path.is_symlink():
-            import os
             value.update(os.readlink(path).encode("utf-8", errors="surrogateescape"))
         elif path.is_file():
             value.update(str(path.stat().st_mode).encode())

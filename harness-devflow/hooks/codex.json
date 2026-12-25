@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -ISB \"${PLUGIN_ROOT}/scripts/prompt_route.py\" --release 1.5.0",
+            "timeout": 2
+          }
+        ]
+      }
+    ]
+  }
+}

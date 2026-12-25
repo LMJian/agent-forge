@@ -141,8 +141,8 @@ def validate_receipt(workflow, state, receipt, *, inputs_cache=None, finalized=F
     if inputs_cache is None:
         current_inputs = inputs(workflow, state, spec, Path(receipt["cwd"]))
     else:
-        # A read-only candidate search may share inputs. Execution always validates
-        # afresh under its lock; this cache never leaves the current search.
+        # One read-only candidate search or status summary may share inputs.
+        # Each receipt still checks its own evidence, failure history and expiry.
         if key not in inputs_cache:
             inputs_cache[key] = inputs(workflow, state, spec, Path(receipt["cwd"]))
         current_inputs = inputs_cache[key]

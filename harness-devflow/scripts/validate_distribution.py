@@ -10,6 +10,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from harness import __version__
 from harness.cli import skill_for
 from harness.model import STAGES, BUNDLED_CAPABILITIES, validate_config
 
@@ -53,8 +54,18 @@ def validate(root=ROOT):
         errors.append("Expected plugin source directory or Codex name/version cache layout")
     if not re.fullmatch(r"\d+\.\d+\.\d+(?:\+codex\.[A-Za-z0-9.-]+)?", version):
         errors.append("Expected release semver with optional Codex cachebuster")
-    if "hooks" in manifest:
-        errors.append("Unsupported Codex manifest hooks field")
+    route = root / "hooks/codex.json"
+    script = root / "scripts/prompt_route.py"
+    expected_route = {"hooks": {"UserPromptSubmit": [{"hooks": [{
+        "type": "command", "command": 'python3 -ISB "${PLUGIN_ROOT}/scripts/prompt_route.py" --release ' + __version__,
+        "timeout": 2}]}]}}
+    try:
+        if (manifest.get("hooks") != "./hooks/codex.json" or route.resolve() != root.resolve() / "hooks/codex.json"
+                or script.resolve() != root.resolve() / "scripts/prompt_route.py" or not script.is_file()
+                or json.loads(route.read_text(encoding="utf-8")) != expected_route):
+            errors.append("Unexpected prompt hook contract")
+    except (OSError, ValueError, RuntimeError) as error:
+        errors.append(f"Cannot validate prompt hook: {error}")
     expected = {skill_for(stage) for stage in STAGES} | {"flow"} | BUNDLED_CAPABILITIES
     actual = {p.parent.name for p in (root / "skills").glob("*/SKILL.md")}
     if actual != expected:

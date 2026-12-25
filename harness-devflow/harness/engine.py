@@ -59,7 +59,7 @@ def validate_findings(report):
     require(isinstance(findings, list), "report.findings must be an array")
     for finding in findings:
         require(isinstance(finding, dict) and finding.get("severity") in
-                {"blocker", "warning", "suggestion"}, "Invalid finding severity")
+                {"blocker", "warning", "suggestion"}, "Invalid finding severity (choose blocker, warning or suggestion)")
         nonempty(finding.get("message"), "finding.message")
         require(finding["severity"] != "blocker" or finding.get("resolved") is True,
                 "Unresolved blocker prevents stage completion")
@@ -132,9 +132,10 @@ class Workflow:
                 "Incomplete task state; required fields are missing")
         require(state.get("task") == self.task and state.get("repository") == str(self.root),
                 "State belongs to a different task or repository")
-        require(not branch_check or state.get("branch") == vcs.branch(self.root),
+        branch, common = vcs.checkout_identity(self.root)
+        require(not branch_check or state.get("branch") == branch,
                 f"Use the owning checkout on branch {state.get('branch')}")
-        require(state["git_common_dir"] == vcs.common_dir(self.root), "Task Git repository identity changed")
+        require(state["git_common_dir"] == common, "Task Git repository identity changed")
         if active:
             require(not state.get("aborted"), "Workflow was aborted; start a new task ID")
         if config_check:
@@ -204,7 +205,7 @@ class Workflow:
             self.save(state, "start", workflow=workflow)
         return self.summary(state)
 
-    def stale(self, state: dict, *, recover_checks: bool = False, code=None) -> list[dict]:
+    def stale(self, state: dict, *, recover_checks: bool = False, code=None, inputs_cache=None) -> list[dict]:
         problems = []
         active = current(state)
         retry_stage = active if recover_checks and active in {"review", "integration"} else None
@@ -225,11 +226,11 @@ class Workflow:
                     for receipt in state["runs"]:
                         if receipt["id"] in report.get("checks", []):
                             retry_failures.update(validate_receipt(
-                                self, state, receipt, finalized=True,
+                                self, state, receipt, finalized=True, inputs_cache=inputs_cache,
                                 retry_stage=retry_stage if receipt["name"] in retry_names else None))
                     from .quality import enabled, closure
                     if enabled(state):
-                        closure(self, state, stage=stage, code=code, finalized=True,
+                        closure(self, state, stage=stage, code=code, finalized=True, inputs_cache=inputs_cache,
                                 retry_failures=retry_failures, retry_stage=retry_stage)
             except (HarnessError, ValueError, KeyError) as error:
                 problems.append({"stage": stage, "reason": str(error)})
@@ -242,7 +243,12 @@ class Workflow:
     def summary(self, state: dict, *, code=None) -> dict:
         from .hosts import resolve
         stage = current(state)
-        problems = self.stale(state, code=code)
+        # Stage evidence and the case ledger describe one read-only snapshot.
+        # Do not share inputs with a later request, execution or write.
+        inputs_cache = {}
+        if code is None and state.get("case_results"):
+            code = vcs.fingerprint(self.root)
+        problems = self.stale(state, code=code, inputs_cache=inputs_cache)
         try:
             if state["config_hash"] != digest(self.config):
                 problems.append({"stage": "configuration", "reason": "Configuration changed; run sync-config with a reason"})
@@ -265,7 +271,7 @@ class Workflow:
             except HarnessError as error:
                 problems.append({"stage": "release", "reason": str(error)})
         from .quality import enabled, progress
-        return {**decision, "test_progress": progress(self, state, code=code) if enabled(state) else None,
+        return {**decision, "test_progress": progress(self, state, code=code, inputs_cache=inputs_cache) if enabled(state) else None,
                 **({"monitor": state["monitor"]} if state.get("monitor") else {}),
                 "task": self.task, "branch": state["branch"], "revision": state["revision"],
                 "workflow": state["workflow"],

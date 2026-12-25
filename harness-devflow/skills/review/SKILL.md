@@ -1,6 +1,6 @@
 ---
 name: review
-description: "Review active Harness work or an existing diff or MR selected for Harness review."
+description: "Inspect a Harness-owned task diff against its saved requirements, or an explicitly selected Harness code review. Skip general writing."
 ---
 
 # Code review and verification

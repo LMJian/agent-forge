@@ -1,67 +1,59 @@
 ---
 name: flow
-description: "Start Harness when explicitly selected or the project default. Resume its active task. Skip Q&A."
+description: "Harness 首选入口。Start, resume or inspect a Harness task, even read-only. Read this before recon or edits. Skip general questions."
 ---
 
-# Development workflow
-
-Use Harness when selected, already owning the task or set as project default. Preserve
-other owners. Answer unrelated questions directly. See [routing](../../references/routing.md).
+# Harness Devflow
 
 ## Start or resume
 
-`python3 <plugin-root>/scripts/harness.py --repo <owning-checkout> --task <id> COMMAND`
+Use when selected, the project default or already owning this task. Respect
+[other owners](../../references/routing.md). Skip unrelated edits, writing and questions.
 
-Resolve the plugin root from this file. Preserve the user’s model and permissions. Prefer
-authorized CLI/API. Respect GUI, delegation, scheduling and delivery authorization.
-DeepSeek users see [DSH](../../references/dsh-host.md).
+Resolve `<root>` from this Skill’s installed location. Use
+`python3 <root>/scripts/harness.py --repo <checkout> [--task <id>] COMMAND`.
+Keep the model, permissions, current branch, edits and agreed endpoint. Follow project
+instructions and user limits on reads, GUI, delegation and external actions.
 
-- Read project instructions. Preserve the goal, acceptance, endpoint and existing edits.
-  Stay on the current branch. Creating or switching a development branch, naming a detached
-  checkout or using another worktree needs [explicit consent](../../references/branch-consent.md).
-- Inspect only, including read-only resume → `doctor` for setup or `status --packet` for a task.
-  Read `.harness/runs/<id>/state.json` directly if needed. Report and stop. Never run `next` here.
-- Authorized to advance → `next` writes state. Reuse decisions. New project → `init` if needed,
-  configure actual checks/adapters, then `doctor`. Git needs an initial commit.
-- New development → `start --goal ... --next`. For a small local Codex fix use one module.
-  `submit --result FILE --prepare` files intake and prepares the checkout when eligible.
-  After editing use `action.verify_and_finish` if offered. Review remains separate.
-  [Short path](references/runtime.md#short-local-path). Keep all required stages.
-  Push only → `--target pushed`.
+## Inspect only
+
+- New project → `doctor` without a task ID. Report missing setup and stop.
+- Existing task → `--task <id> status --brief` first. Check the saved goal against the
+  relevant code or diff. For more evidence use `status --packet`. Normal searches can omit
+  `.harness/runs/<id>/state.json`. Never guess a task ID or infer requirements from code alone.
+- Answer and stop. Even on resume, `next` writes state. Never execute preview actions.
+
+## Authorized work
+
+- Resume with `next`. For a new project with an initial commit, `init` if needed,
+  configure actual checks/adapters, then `doctor`. DeepSeek users see [DSH](../../references/dsh-host.md).
+- New task → `start --goal ... --next`. For small local Codex fixes use one module.
+  `submit --result FILE --prepare` records intake and prepares an eligible checkout.
+  Use `action.verify_and_finish` after edits. Keep separate review and all required
+  stages. [Short path](references/runtime.md#short-local-path). Push only → `--target pushed`.
 - Existing diff → `start-review --goal ... --base REF --acceptance ...`. For an MR use
   `--mr URL` or offline `--target-ref REF` and disclose missing CI. For observation-only
-  changes add `--observation` on either entry, even for one field. Separate mixed goals.
-  See [scope](../../references/review-scope.md).
+  changes add `--observation` on either entry. Separate mixed goals. See [scope](../../references/review-scope.md).
+- Branch creation, switching, naming a detached checkout or using another worktree requires
+  [explicit consent](../../references/branch-consent.md). Bind it with `authorize-branch`.
 
-## Work packet
-
-Follow the latest `action`. Read the current `skill` and needed or changed `inputs` and
-`references`. Use `context --all` for missing history.
-Codex computes the plan from accepted intake tasks and stops at selected approvals.
-
-Run `design-check` against the pinned baseline before planning and as work evolves.
-For changed or uncertain interfaces, storage or consequential flows follow
-[design changes](../../references/design-changes.md) before editing. Require a concrete
-proposal and explicit approval for each material delta. Reuse in-scope decisions and
-continue independent authorized work.
+Read the current packet's `skill` and required or changed inputs and references. Use
+`context --all` for missing history. Run `design-check` against the pinned baseline
+before planning and as work evolves. Follow [design changes](../../references/design-changes.md)
+for uncertain or material changes to interfaces, storage or consequential flows.
+Get explicit approval for each concrete material delta. Reuse decisions in scope.
 
 ## Results
 
-Manual plan → `plan --tasks FILE` once, then `next`. For other `execute_skill` or
-`submit_stage` actions supply JSON with `status`, `summary`, `artifacts`, explicit `findings`
-and stage `details`. Follow `action.completion` or `submit --result FILE --next`. The runtime
-adds envelope and receipts. See [fields](references/runtime.md#stage-result-bodies) and
-[module submission](../implement/SKILL.md).
+Codex materializes the accepted plan. Manual plan → `plan --tasks FILE` once, then
+`next`. Other stages → `action.completion` or `submit --result FILE --next`.
+Include status, summary, artifacts, findings and [stage details](references/runtime.md#stage-result-bodies).
+The CLI binds receipts. See [module submission](../implement/SKILL.md).
 
-Run focused checks first. Use `verification_command` once per required batch. Inspect
-`verify-plan` for costs or failures. Reuse only as declared. Use `--fresh` when uncertain
-and keep live checks fresh. Before human work or delivery inspect `test_progress` or run
-`test-progress`. Report remaining cases and human batches. Distinguish automated, agent,
-human and waived evidence.
-
-For `approval` show scope and record actual consent. Use `authorize-branch` for branches.
-For `inspect_execution` reconcile effects before retrying. For `diagnose` or `repair_evidence`
-follow [recovery](references/runtime.md#recovery-approval-and-delivery). Never skip failures,
-missing credentials or required checks. Continue to `finished` or a real blocker. Report the
-observed endpoint, evidence and limits. Verify [shared integration](../../references/repository-groups.md)
-for linked repositories.
+Run focused checks first, then `verification_command` once per batch. Use `verify-plan`
+for costs or failures. Reuse only as declared. Use `--fresh` when uncertain. Inspect
+`test_progress` before delivery. Distinguish automated, agent, human and waived cases.
+For approvals show scope and record actual consent. Reconcile unknown effects before
+retrying. Follow [recovery](references/runtime.md#recovery-approval-and-delivery).
+Verify [linked repositories](../../references/repository-groups.md) as applicable.
+Continue to completion or a real blocker. Report the verified endpoint and limits.

@@ -1,13 +1,15 @@
 ---
 name: intake
-description: "Active Harness 需求分析与验收条件. Define acceptance criteria, scope, feasibility and tasks."
+description: "Active Harness intake only. 需求与验收条件. For setup or an unknown stage use flow first."
 ---
 
 # Requirement intake
 
-Use the current packet. Preserve prior decisions and the baseline. Map the behavior to
-existing components. For unclear behavior or bound recon follow [handoff](../../references/capabilities.md).
-Honor configured providers. Automatic recon uses [brownfield-recon](../brownfield-recon/SKILL.md).
+Use the saved decisions and baseline. Inspect affected code directly for a well-specified
+local change. When `professional_method.required` is true or the baseline is unclear,
+follow [handoff](../../references/capabilities.md). Prepare `use-skill recon --reason ...`
+before collection. Use the request's readiness phase and its own receipts only.
+Automatic recon uses [brownfield-recon](../brownfield-recon/SKILL.md).
 
 Write one short artifact with scope, acceptance IDs, modules, retained and changed behavior,
 approach, open decisions and evidence. Prefer one module. For material or uncertain contracts
@@ -18,8 +20,10 @@ For UI include [platforms and states](../../references/ui-review.md).
 
 Every profile needs `details.approach` when design is off and `details.verification` when
 test design is off. Include `details.engineering` with `reason` and `checks` per listed area.
-`minimal_change` requires a configured review regression. Empty checks need an inapplicability
-reason. Pin [measured bounds](../../references/engineering-budgets.md) for affected resources.
+For `minimal_change.checks` choose actual names from `engineering.eligible_regressions`.
+For other areas, check bindings need matching `measured_areas`. Give reasons for inapplicable
+areas and pin [measured bounds](../../references/engineering-budgets.md) for affected resources.
+Findings require severity `blocker`, `warning` or `suggestion`. Use `[]` when clear.
 
 For Codex fill the complete `result_template`. Adapt linked IDs and expand tasks as needed.
 The template cannot establish acceptance.
