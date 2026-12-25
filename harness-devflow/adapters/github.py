@@ -22,7 +22,26 @@ def call(repo, *args, json_output=True):
     return json.loads(result.stdout) if json_output else result.stdout.strip()
 
 
+def matching_pr(request, args, fields):
+    # The reply to create may have been lost before a merge, closure or retarget.
+    # Looking up open PRs on the original base alone would miss that write.
+    limit = 100
+    prs = call(args.repo, "pr", "list", "--head", request["branch"],
+               "--state", "all", "--json", fields, "--limit", str(limit))
+    if not isinstance(prs, list) or any(not isinstance(pr, dict) or
+            pr.get("state") not in {"OPEN", "CLOSED", "MERGED"} or not pr.get("headRefOid") for pr in prs):
+        raise ValueError("Incomplete PR history; reconcile before creating a request")
+    matches = [pr for pr in prs if pr["headRefOid"] == request["head"] or pr["state"] == "OPEN"]
+    if len(matches) > 1 or len(prs) >= limit:
+        raise ValueError("Ambiguous or truncated PR history; reconcile explicitly")
+    if not matches:
+        return None
+    return matches[0]
+
+
 def pr_receipt(request, args, pr):
+    if pr.get("state") not in ("OPEN", "MERGED"):
+        raise ValueError("PR closed or state unknown; inspect before reopening or replacing it")
     if pr["headRefOid"] != request["head"]:
         raise ValueError("PR head does not match reviewed local HEAD; reconcile before continuing")
     if pr.get("isCrossRepository") is not False:
@@ -39,14 +58,9 @@ def process(request, args):
     if stage == "pr":
         if not args.base or not args.body_file or not args.title_file:
             raise ValueError("PR creation needs explicit --base, --title-file and --body-file")
-        fields = "number,url,headRefOid,isCrossRepository,baseRefName,headRefName"
-        prs = call(args.repo, "pr", "list", "--head", request["branch"], "--base", args.base,
-                   "--state", "open", "--json", fields, "--limit", "100")
-        if len(prs) > 1:
-            raise ValueError("Multiple matching PRs; select/reconcile the intended PR explicitly")
-        if prs:
-            pr = prs[0]
-        else:
+        fields = "number,url,state,headRefOid,isCrossRepository,baseRefName,headRefName"
+        pr = matching_pr(request, args, fields)
+        if pr is None:
             title = Path(args.title_file).read_text().strip()
             body_path = Path(args.body_file).resolve()
             if not title or not body_path.read_text().strip():

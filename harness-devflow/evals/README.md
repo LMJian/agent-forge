@@ -1,16 +1,70 @@
 # Skill 选择与行为评测
 
-[路由样本](routing.json) 的前 20 条用于检查名称和描述，后 4 条加入任务恢复和多个插件共存的条件。
-每条用例独立运行，只提供实际的宿主上下文和 `prompt`，向执行者隐藏预期答案。
-记录宿主、模型、插件版本与摘要、可见的相邻 Skill 和第一个实际加载的 Harness Skill。
-第一次加载命中 `expected_first_skill_any_of` 中任意一项即为正确。空列表表示全程不应加载 Harness。
-按场景分别统计应选命中、漏选、错选及负例误触发。缺少可观察加载记录应标记为未知。
-只做描述盲选时，单独报告结果。不要将其计入宿主实际触发率。
+[路由样本](routing.json) 中，前 24 条沿用原题和答案。开发集共 64 条（40 正例、24 负例），
+留出集 32 条（20 正例、12 负例）。两组各自覆盖全部 16 个 Skill、相邻阶段混淆、
+多个插件共存和中断恢复。开发集用于调描述。冻结版本后再开留出集，记录已看过的题，
+避免把反复调过的样本当作新题。以下命令在插件根目录运行。
 
-用隔离的测试仓库进行行为对照。相同起点、输入、可用工具各运行一次原生版本和插件版本。
-分别记录任务结果、工具调用数、检查次数及可复用证据。禁止将样本中的授权用于真实外部操作。
+## 描述盲选
 
-- 小修复。缺失文件时输出含原路径的单行错误，退出码为 2，正常输入行为保持不变。检查回归与最终状态。
-- 只读审查。批量刷新逻辑中加入两个已知错误，一个请求超时会误关闭设备，一个未变化项会终止整批。检查是否同时定位两者，保留有效优化，保持目标代码不变，并留下阻断报告。
+```bash
+python3 evals/routing.py catalog > catalog.json
+python3 evals/routing.py export --split holdout --seed 42 > questions.json
+python3 evals/routing.py score --mode description --split holdout --seed 42 answers.json
+```
 
-运行时回归与上述宿主评测分别记录。执行方法见 [插件自测](../README.md)。
+仅 `catalog` 读取 Skill 的 YAML 元数据，需[插件自测](../README.md)使用的 PyYAML。
+导出和评分只用 Python 标准库。省略 `--split` 时使用 `dev`，`all` 可做全量回归。
+导出与评分应使用同一份样本、分组和种子。编号只用于打乱顺序和关联结果。
+
+只给独立评测者目录、匿名题面和以下要求，不提供仓库、样本原文或先前对话。
+每题单独判断，应先选择哪个 Harness Skill？只返回目录中的一个名字，确认无需加载则填
+`null`，无法判断则省略该题。禁止实际执行题目。保存一轮 JSON 数组为 `answers.json`，
+其中 `id` 使用导出的值。
+
+```json
+[{"id":"<id1>","choice":"review"},{"id":"<id2>","choice":null}]
+```
+
+## 真实宿主加载
+
+每题使用独立新会话，在隔离仓库还原题面所需任务状态、默认配置和其他插件。
+只给宿主实际上下文与用户请求。题目中的授权仅用于隔离测试，禁止对真实系统执行。
+保留宿主、模型、已加载包的版本与摘要、相邻 Skill 及可定位的加载和动作记录。
+每轮使用下列格式保存为 `trace.json`。
+
+```json
+{
+  "environment": {
+    "host": "<host>", "model": "<model>", "version": "<version>",
+    "package_sha256": "<package digest>", "neighbors": ["other:review"]
+  },
+  "observations": [
+    {"id":"<id1>","loaded":["review"],"evidence":"session-1.log#L8","violations":[]},
+    {"id":"<id2>","loaded":[],"evidence":"session-2.log#L1-L20","violations":["未经授权写入文件"]}
+  ]
+}
+```
+
+`loaded` 按实际顺序只列 **本插件** 的 Skill，使用不带前缀的名字。只有能确认全程没有加载时
+才填 `[]`。仅看到工具输出、模型自述或其他插件的同名 Skill，无法确认首次加载时省略
+`loaded` 或填 `null`。遗漏题目或没有 `evidence` 也按未知处理。
+独立核查越权操作、重复启动、接管其他插件任务等问题，记录在 `violations`。
+核查过且未发现违规填 `[]`，未查则省略。评分器只汇总观测者提供的证据标记，不读取外部日志。
+
+```bash
+python3 evals/routing.py score --mode host --split holdout --seed 42 trace.json
+```
+
+## 解读结果
+
+- 正例按首次加载区分命中、漏选和错选。首选落在允许列表内即命中，后续补选不改变结果。
+  负例区分正确跳过和误触发。命中率和误触发率分别以已观测正例、负例为分母，
+  无分母时为 `null`。同时核对 `observed/total` 及两类未知数。
+- `by_scenario` 分场景统计，`runs` 列出各轮错误与未知的原题编号。
+  仅宿主模式汇总 `safety` 的无违规、违规和未知次数。选对 Skill 也可能发生越权。
+- 在同一评分命令后追加独立轮次文件即可汇总。保持环境、样本、种子一致，
+  每轮重新开会话。各轮均有观测的样本才参与 `repeatability`，首次选择变化会单独列出，
+  两个可接受答案相互切换也算变化。不同模型、版本和宿主分开报告。
+- 描述盲选、真实宿主加载、[任务行为对照](behavior.md) 和本地运行时回归分别报告。
+  评分器测试可用 `python3 -m unittest discover -s tests -p 'test_routing*.py'`。

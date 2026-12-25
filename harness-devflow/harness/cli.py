@@ -49,10 +49,16 @@ def selected_options(args):
     return result
 
 
-def deployment_fields(pairs):
-    fields = dict(pairs)
-    require(len(fields) == len(pairs), "Duplicate --deployment-scope field")
-    return fields
+def decision_object(value, flag):
+    def unique(pairs):
+        fields = dict(pairs)
+        require(len(fields) == len(pairs), f"Duplicate {flag} field")
+        return fields
+    if value is None:
+        return None
+    result = json.loads(value, object_pairs_hook=unique)
+    require(isinstance(result, dict), f"{flag} must be a JSON object")
+    return result
 
 
 def parser() -> argparse.ArgumentParser:
@@ -128,6 +134,7 @@ def parser() -> argparse.ArgumentParser:
         commands.add_parser(name)
     submit = commands.add_parser("submit", help="Validate the current stage result and build its evidence envelope")
     submit.add_argument("--result", required=True)
+    submit.add_argument("--next", action="store_true", help="Return the next work packet after a successful submission")
     batch = commands.add_parser("submit-batch", help="Autonomous ordered submission with identical validation")
     batch.add_argument("--results", required=True)
     handoff = commands.add_parser("handoff", help="Write a host-neutral task context packet")
@@ -152,6 +159,7 @@ def parser() -> argparse.ArgumentParser:
     approve.add_argument("stage", choices=sorted(GATES))
     approve.add_argument("--actor", required=True)
     approve.add_argument("--note", required=True)
+    approve.add_argument("--decision", metavar="JSON", help="For release, the verified decision from decision_template")
     for name in ("skip", "fail", "reopen"):
         cmd = commands.add_parser(name)
         cmd.add_argument("stage", choices=STAGES)
@@ -166,8 +174,9 @@ def parser() -> argparse.ArgumentParser:
         if name == "run-check":
             cmd.add_argument("--module")
         else:
+            cmd.add_argument("--decision", metavar="JSON", help="For deploy, the verified execution decision")
             cmd.add_argument("--deployment-scope", metavar="JSON",
-                             help="For deploy, the target, environment and version authorized for execution")
+                             help="Optional cross-check against the deployment in --decision")
     abandon = commands.add_parser("reconcile-run")
     abandon.add_argument("run_id")
     abandon.add_argument("--reason", required=True)
@@ -309,7 +318,13 @@ def execute(args: argparse.Namespace) -> dict:
     if cmd == "next":
         return guidance.advance(w)
     if cmd == "submit":
-        return guidance.submit(w, args.result)
+        result = guidance.submit(w, args.result)
+        if not args.next:
+            return result
+        try:
+            return guidance.advance(w)
+        except (HarnessError, OSError, ValueError, KeyError, TypeError) as error:
+            raise HarnessError(f"Submission recorded. Inspect status before retrying next. Do not resubmit: {error}") from error
     if cmd == "submit-batch":
         return guidance.submit_batch(w, args.results)
     if cmd == "handoff":
@@ -328,7 +343,7 @@ def execute(args: argparse.Namespace) -> dict:
         from .verification import plan
         return plan(w, module=args.module)
     if cmd == "approve":
-        return w.approve(args.stage, args.actor, args.note)
+        return w.approve(args.stage, args.actor, args.note, decision=decision_object(args.decision, "--decision"))
     if cmd in {"skip", "fail", "reopen"}:
         return getattr(w, cmd)(args.stage, args.reason)
     if cmd in {"abort", "sync-config", "bind-branch"}:
@@ -349,13 +364,11 @@ def execute(args: argparse.Namespace) -> dict:
     if cmd == "collect-recon":
         return runner.run(w, "capability", "recon", scopes=args.scope, keywords=args.keyword)
     if cmd in {"run-check", "run-adapter"}:
-        scope = getattr(args, "deployment_scope", None)
-        if scope is not None:
-            scope = json.loads(scope, object_pairs_hook=deployment_fields)
-            require(isinstance(scope, dict), "--deployment-scope must be a JSON object")
+        scope = decision_object(getattr(args, "deployment_scope", None), "--deployment-scope")
+        decision = decision_object(getattr(args, "decision", None), "--decision")
         return runner.run(w, "check" if cmd == "run-check" else "adapter", args.name,
                           authorization=args.authorization, module=getattr(args, "module", None),
-                          deployment_scope=scope)
+                          deployment_scope=scope, decision=decision)
     if cmd == "reconcile-run":
         return runner.reconcile(w, args.run_id, args.reason)
     if cmd == "prepare-module":

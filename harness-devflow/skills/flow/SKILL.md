@@ -5,125 +5,63 @@ description: "Start or resume a Harness project workflow when explicitly selecte
 
 # Development workflow
 
-Use when Harness is explicitly selected, owns an existing task, or is the configured project
-default. Installation alone does not select Harness for ordinary planning, coding or
-review. Workflow questions need no task. Resolve the plugin root from this file and use the
-user's target checkout as the consumer repository. Resume the existing owner. For ambiguous
-ownership see [routing](../../references/routing.md). Never start a duplicate workflow.
+Use Harness when explicitly selected, already active or configured as the project default.
+Installation alone does not select a workflow. Answer questions directly. Resume the owning
+task. For ambiguity see [routing](../../references/routing.md).
 
-## Routine Codex path
+## Start or resume
 
-For a bounded internal fix, stay on the current branch. Use one module, one intake packet,
-the computed plan, a focused regression and final review. Use `next` for the current action
-and inputs. Read the relevant [runtime sections](references/runtime.md) as needed. Reuse
-unchanged context, decisions and reports. Do not repeat full reviews for individual checks.
+Resolve the plugin root from this file. Run commands as
+`python3 <plugin-root>/scripts/harness.py --repo <owning-checkout> --task <id> COMMAND`.
+Keep the user's model and host permissions. Use authorized CLI/API first. On DeepSeek Harness
+see [DSH](../../references/dsh-host.md). GUI access, delegation, scheduling and delivery need
+their applicable authorization.
 
-Check for new or changed interfaces, storage and consequential mechanisms before planning
-and as work evolves. Run `design-check` against the pinned baseline. For affected or uncertain
-contracts, follow [design changes](../../references/design-changes.md) before editing. Require
-a concrete design and explicit approval of material changes even when the profile omits
-approval. Reuse applicable prior decisions. For `start-review` use the review-only procedure.
-Runtime gates recheck detected changes. Assess unknown coverage explicitly.
+- Read project instructions. Preserve the user's goal, acceptance, endpoint and edits. Stay on
+  the current branch by default. Creating or switching a development branch, naming a detached
+  checkout or using another worktree requires [explicit consent](../../references/branch-consent.md).
+- Existing task → `next`. Reuse its profile and decisions. New project → `init` if needed,
+  configure real checks/adapters and run `doctor` for the intended route. Git needs an initial
+  commit. A dirty or detached checkout is supported.
+- New development → `start --goal ...`. New defaults are Codex, autonomous, local and checkout.
+  A bounded fix can use one module, one intake packet, a computed plan and focused regression.
+  Keep any required design, integration and delivery stages. For push only use `--target pushed`.
+- Existing diff → `start-review --goal ... --base REF --acceptance ...` without inventing prior
+  stages. For an MR use `--mr URL` or offline `--target-ref REF` and disclose missing CI.
+  For observation-only changes add `--observation` on either entry, even for one field. Separate
+  mixed objectives. See [scope](../../references/review-scope.md) for these cases.
 
-## Start or continue
+## Work packet
 
-1. Read applicable project instructions. Establish the actual goal, acceptance scope, repository
-   and task ID. Keep the selected model and host permissions. Default to development on the
-   current branch (`isolation=checkout`). Creating/switching a development branch, naming a
-   detached checkout, or using a separate worktree requires the user's explicit request or consent.
-   Dirty files, a branch prefix, autonomy or a workflow profile are not authorization. Do not use
-   raw Git or host tools to bypass this rule; see [branch consent](../../references/branch-consent.md).
-2. Default new projects to `profile=codex`, `assistance=autonomous`, `target=local`.
-   Follow [the host contract](../../references/codex-workflow.md): one decision packet, continuous
-   implementation, product verification. Read it before intake. Existing task choices and explicit
-   user requirements persist; `standard`/`release` remain for separately requested design stages.
-3. Run the smallest representative feasibility probe before committing to a risky architecture.
-   Do not defer proof of the primary product outcome until human acceptance. Prefer one module.
-4. Prefer builtin CLI/API execution and authorized host tools. On DeepSeek Harness follow
-   [the DSH host mapping](../../references/dsh-host.md) for tool names and approvals; on Codex use
-   its native tools. Do not inspect generic host adapters or model vendors unless an existing
-   project actually uses them.
-   GUI, delegation, external delivery and scheduling still require their applicable authorization.
-5. If needed, run `init` and configure real project checks and selected delivery adapters.
-   Inspect project scripts rather than inventing a passing check. Run `doctor` with the intended
-   profile and endpoint. A Git repository with an initial commit is required. Detached HEAD
-   and existing uncommitted changes are supported; preserve user changes.
-6. Start with `start --goal ... --profile ... --assistance ... --target ... --domain ...`.
-   Classify by the user-visible outcome. Add `--observation` to `start` or `start-review`
-   when only measuring existing behavior, even for one extra field. Business-critical
-   delivery (e.g. billing) follows its own contract. Separate mixed objectives.
-   For an existing MR, use --mr URL with start-review or start. For offline inspection
-   pin --target-ref and disclose missing CI. Follow [complete-change review](../../references/review-scope.md).
+Use the latest packet from `next` or `submit --next`. Follow its `action`, read the current
+`skill` and only needed or changed `inputs` and `references`. Reuse existing context. Use
+`context --all` for missing history. `status` is read-only, `ack-context` optional.
+Codex computes the plan from accepted intake tasks and stops at any selected approval.
 
-   For an existing diff, use `start-review --goal ... --base <verified-baseline> --acceptance ...`
-   instead of inventing intake/plan/implementation history. Use `--target pushed` when the
-   user requests only a push; it does not create a PR. See [focused tasks](../../references/focused-tasks.md).
-   For a started task, run `next`. Read its action, inputs and returned Skill path. That command
-   starts a pending stage and produces a concrete work packet. `status` is read-only.
-   Read only needed or changed `inputs`. Use the host's existing conversation/context to avoid
-   repeated reads; do not run `ack-context` as a routine extra bookkeeping step. It remains
-   available for explicitly requested read receipts. Use `context --all` only for missing history.
-7. Execute the returned action and submit the actual result. Repeat `next` while authorized
-   work remains. Finish at the selected endpoint. An internal routing message is not delivery. In `profile=codex` mode, `next` computes the plan from
-   the accepted intake packet and stops at any selected approval; do not author a duplicate plan.
+Check for material interface, storage and flow changes before planning and as work evolves.
+Run `design-check` on the pinned baseline. For affected or uncertain contracts follow
+[design changes](../../references/design-changes.md) before editing. Require a concrete
+proposal and explicit approval of each material delta, even on a short route. Reuse prior
+decisions within scope. Continue independent authorized work.
 
-## Action handling
+## Results
 
-- `execute_skill`: read the returned Skill and cited upstream artifacts. Do the work and use
-  `submit --result <body.json>`. The runtime creates the envelope and links actual check receipts.
-- `prepare_module`: run its command and use the returned checkout or host request.
-- `host_worktree`: verify branch consent and inspect the host request. Reuse the matching
-  checkout or create the authorized worktree, then `attach-worktree`. Avoid duplicate creation.
-- `submit_stage`: after all waves are integrated, submit the overall implementation result
-  with `submit --result FILE`. Module receipts alone do not finish this stage.
-- `implement_task`: default autonomous execution completes related tasks together. If explicitly
-  guided, complete the next planned task, run a real check and
-  record `checkpoint`. Verify the finished module.
-- `submit_module` / `merge_wave`: follow [implementation](../implement/SKILL.md).
-- `inspect_execution`: inspect process state, logs and external effects. Reconcile an uncertain
-  operation before retrying. Do not switch providers to evade a refusal or duplicate a side effect.
-- `repair_evidence`: reopen the identified affected stage, or synchronize an intentional config
-  change. Preserve prior artifacts. Never edit state fields to declare them fresh.
-- `approval`: use the existing decision or request the missing consent. For `scope=branch`
-  follow the returned `authorize-branch` command with the approved scope. For a stage
-  decision, present the concrete artifact and record actual consent with `approve`.
-- `diagnose`: inspect failures and retry budget; revise the plan or reopen with a specific reason.
-- `finished`: report delivered artifacts, verification and material remaining limitations.
+For a manual `plan` stage, run `plan --tasks FILE` once and continue with `next`. This already
+submits the plan. For other `execute_skill` or `submit_stage` actions, save a JSON result with
+`status`, `summary`, `artifacts`, explicit `findings` and stage `details`. Follow
+`action.completion` or run `submit --result FILE --next`. The runtime adds the envelope and
+current receipts. A plain `submit` returns a summary. Use [result fields](references/runtime.md#stage-result-bodies)
+when needed. For module actions follow [implementation](../implement/SKILL.md).
 
-The returned Skill may be loaded by the host or read as Markdown directly. The plugin bundles
-`brownfield-recon` and `server-tech-design`; resolve those through package-relative paths and
-[professional handoff](../../references/capabilities.md). Do not require personal skill paths.
+Run focused checks before broad ones. Use the packet's `verification_command` once per required
+batch. Inspect `verify-plan` for cost, reuse or failure diagnosis when useful. Reuse only under
+declared conditions, use `--fresh` for uncertainty and keep live checks fresh. Read current
+`test_progress` or refresh with `test-progress` before human work or delivery. Show remaining
+cases and human batches. Keep automated, agent, human and waived evidence distinct.
 
-## Verification efficiency
-
-Use `verify-plan` to inspect order, cost and safe reuse, then `verify` for the selected check batch.
-Run the smallest real critical-path/regression check before expensive broad checks. Use `test-progress` before asking for any human
-operation or reporting completion. Keep automation, authorized agent actions and unavoidable human
-work distinct. Report remaining cases and human batches, not just how many unit tests passed.
-See the [host contract](../../references/codex-workflow.md) for evidence reuse and failure recovery.
-
-## Approval and recovery
-
-For selected design approval or release, assemble a concrete packet and `submit` it. Runtime
-returns `waiting_human`; it does not invent an approval. `approve STAGE --actor ... --note ...`
-records an applicable real decision. Routine guided checkpoints never request human approval.
-
-`reopen` preserves history and invalidates downstream evidence without reverting code or remote
-actions. `sync-config` accepts an intentional project change and invalidates affected work.
-`configure-flow` changes actual scope/endpoint, not a failed check's outcome. Choose assistance
-before planning; an active implementation cannot weaken its checkpoint requirements.
-
-Use the host's native resume, compaction and chat/worktree handoff for conversation continuity.
-Harness stores project acceptance and evidence. Optional `handoff --output <new-file>` exports
-those references; it does not move a chat or replace host memory. `export` produces a progress report. `abort`
-stops the task; separately cancel any real scheduler when authorized. Neither action deletes worktrees.
-
-For multiple Git repositories, keep one task per repository. At the committed integration
-baseline, use `link-repositories --manifest FILE`, run the selected shared integration check,
-and `record-group-check`. Inspect `repositories-status` before declaring the whole change
-verified. A version-string match alone is not behavioral integration evidence; see
-[repository groups](../../references/repository-groups.md).
-
-Only interfaces, integration and knowledge may be skipped with an actual applicability reason.
-Missing credentials, failed checks or unavailable required infrastructure are blockers. Native
-capabilities and builtin fallbacks obey the same completion rules.
+For `approval`, present the concrete scope and record actual consent. For branch requests follow
+`authorize-branch`. For `inspect_execution`, reconcile uncertain effects before retrying. For
+`diagnose` or `repair_evidence`, follow [recovery](references/runtime.md#recovery-approval-and-delivery).
+Never skip failures, missing credentials or required checks. Continue until `finished` or a real
+blocker. Report the observed endpoint, evidence and limitations. For linked repositories verify
+[shared integration](../../references/repository-groups.md) before claiming overall success.

@@ -5,41 +5,39 @@ description: "Define acceptance and implementation tasks for the intake stage of
 
 # Requirement intake
 
-Run `next` for the selected `intake` stage. Use the [runtime contract](../flow/references/runtime.md) for result fields as needed.
+Use the current `next` packet. Preserve prior decisions and the pre-change baseline. Map the
+requested behavior to existing components. For unclear behavior or an explicit recon binding
+follow [capability handoff](../../references/capabilities.md). Automatic recon uses the bundled
+[brownfield-recon](../brownfield-recon/SKILL.md) when needed. Honor configured providers.
 
-For observation-only work, use the [observation contract](../../references/review-scope.md#observation-only-work).
-Map fields to existing values and missing behavior before coding. If a requested value needs
-new state or business work, explain the gap and the cheapest alternative before expanding scope.
+Write one short decision artifact with scope, observable acceptance IDs, module ownership,
+existing behavior to keep or change, approach and open decisions. Link available evidence.
+Prefer one module. For material or uncertain contracts follow [design changes](../../references/design-changes.md).
+Use server-tech-design for the concrete backend proposal and select `design_approval`.
+For instrumentation map each field to an existing source and missing behavior
+[before coding](../../references/review-scope.md#observation-only-work). For UI include
+[platforms and states](../../references/ui-review.md).
 
-Identify reuse and potential interface, storage or consequential flow changes. For affected
-or uncertain contracts, apply [design changes](../../references/design-changes.md) before coding.
-Use bundled server-tech-design for a reviewable backend proposal,
-including relevant contracts and diagrams. Select `design_approval` for material changes and
-obtain the user's decision before implementation; a short approach field alone is insufficient.
+For Codex fill `result_template`. The linked IDs are editable. Expand tasks, criteria and
+scenarios to cover the actual scope. The template never establishes acceptance.
 
-Include `details.engineering` using [engineering budgets](../../references/engineering-budgets.md).
-Assess the six areas against the actual change; pin applicable workload/bounds and checks
-before coding. Small edits can explain inapplicability and retain one contract regression.
+- Explain feasibility. Set `risks` to `[]` only after a low-risk assessment. For uncertain
+  platform behavior consult primary documentation. Prove critical assumptions with the
+  smallest representative `run-check` experiment before committing to the architecture.
+  Use the [packet contract](../../references/codex-workflow.md#decide-and-prove) for risks,
+  alternate executors, previews and complex journeys. Unproven critical risks block intake.
+- Cover every criterion and every step through the final observable side effect with product
+  scenarios. Set step proof from the requirement (`runtime` or `artifact`). Check that any
+  suggested command and proof match that boundary. Supply an independent oracle. Builds,
+  mocks and replay cannot establish live behavior. Keep unavailable steps visible.
+- Assign every criterion to a module and verifiable task.
 
-For `profile=codex`, start from `next.result_template` and fill in real evidence and `details`.
-Keep `findings` explicit, using `[]` if none. See [the packet contract](../../references/codex-workflow.md).
-Produce one decision packet with architecture/interfaces, feasibility probes, test ownership and
-inline tasks. Include the actual user-entry-to-terminal-outcome journey and evidence for each step;
-see the packet example in the host contract. Use `run-check` during intake for critical assumptions. An unproven primary outcome
-blocks full implementation; do not call successful imports/builds proof of product feasibility.
-The same packet is used for a selected design approval and the automatically computed plan.
+Every profile requires `details.engineering`. For each area in `next.engineering.areas` supply
+`reason` and `checks`. Include at least one configured final review regression for
+`minimal_change`. Other areas can use empty checks only with an inapplicability reason.
+Pin [measured bounds](../../references/engineering-budgets.md) for affected resource areas.
 
-For an unclear existing behavior/contract, or an explicit recon binding, follow the [capability handoff](../../references/capabilities.md): `use-skill recon --reason ...`. Auto selects the bundled [brownfield-recon](../brownfield-recon/SKILL.md). Read the returned request and pinned skill, investigate, then submit `record-skill recon --result ...`. A small known scope can reuse an existing baseline without a new investigation. An explicitly configured provider must run; do not silently use builtin instead.
-
-Use recon findings or focused direct reads to map the change to existing components. Preserve the pre-change baseline and retain/replace/remove decisions; do not rewrite them as the completed implementation. Recon readiness must name design or implementation as appropriate. Later integration/release gaps do not automatically block local work. Clarify only material ambiguity; retain accepted constraints and authorization. Prefer one module until a useful split is justified.
-
-Write requirements Markdown: observable behavior, scope, stable acceptance IDs, module boundaries and open decisions. Link the recon baseline instead of repeating its traces; reference its validation scenarios when defining acceptance. Supply `details.acceptance` and `details.modules`. Every criterion must be owned; unknown, duplicate and cyclic dependencies are rejected. Recon results supplement this report and never replace its acceptance/module contract.
-
-For UI changes, use [UI acceptance](../../references/ui-review.md) to capture applicable platforms,
-interaction states, and observable outcomes in the same acceptance criteria and scenarios.
-
-When design is not selected, include a concrete short `details.approach`. When test design is not selected, include `details.verification` explaining how observable acceptance will be checked. The light profile carries these decisions here, without separate design documents. Default to one module in the current checkout. Multiple isolated modules require explicit branch/worktree consent; never choose isolation to bypass that boundary.
-
-Validate the split against real contracts and implementation boundaries. Complete `intake` and follow the next selected stage from status.
-
-Submit the stage result body with `submit --result FILE`; envelope fields and current command receipts are generated by the core. Continue with `next`.
+For every profile, including Codex, fill `details.approach` when design is off and
+`details.verification` when test design is off. These describe the overall approach and
+acceptance check in addition to individual task checks. See [intake fields](../flow/references/runtime.md#stage-result-bodies).
+Submit with [the shared result contract](../flow/SKILL.md#results).

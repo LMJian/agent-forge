@@ -157,10 +157,18 @@ python3 scripts/validate_distribution.py
 分发时保存源码提交和校验器输出的 `package_sha256`。升级后在实际缓存再执行一次，比较共享文件摘要，
 另查宿主专用清单、启用状态和版本。测试、安装和新会话触发结果要分别记录，见 [路由与行为评测](evals/README.md)。
 
-升级到 1.0.6 时，使用旧扫描器生成的设计证据应重新核验。旧 GitHub PR 回执缺少仓库或分支时，
-先核实现有 PR，再刷新回执。部署前必须在 `details.deployment` 中提供目标、环境及版本，
-执行时用 `--deployment-scope` 独立传入用户授权的范围，由适配器回读同一组字段。
-缺少范围的旧审批需重新打开 release。详见 [部署适配器示例](references/adapters.md#request)。
+### 升级到 1.3.0
+
+- 用户选用、已有活跃任务或项目设为默认时才启动 Harness。普通问答直接回答。小修复在当前
+  checkout 用一个模块，Codex 从 intake 计算计划。涉及接口、存储、流程变化和外部交付时保留相应检查。
+- `next` 返回当前动作、`references` 和所需输入。`submit --result FILE --next` 合并提交与取下一步。
+  手动计划用 `plan --tasks FILE` 后直接 `next`。批量验证读取 `verification_command`，
+  实现阶段的逐项 `check_commands` 仅在 guided 模式返回。
+- 旧任务先用 `status` 检查。旧设计扫描证据需重新核验，旧 PR 回执缺仓库或分支时先核实 PR。
+  旧发布批准缺少结构化决定时，先检查外部作业，再 `reopen release`。发布审批和部署执行分别
+  从当前 `decision_template` 填写 `--decision`，核实实际授权人、原始消息、动作、目标、环境、
+  版本及有效期。`--deployment-scope` 可选，提供时必须一致。执行后回读目标。
+  详见 [部署决定与示例](references/adapters.md#deployment-decisions)。
 
 - [Codex 工作流设计依据](docs/codex-retrospective.md)
 - [运行时与结果格式](skills/flow/references/runtime.md)

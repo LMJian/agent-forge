@@ -41,8 +41,11 @@ and a user-authorized connector can publish them and add a URL to the packet.
 This is an example `adapters` value, not a usable configuration until the repository and
 base branch are replaced with verified values. `origin` is an example; select the intended
 remote. GitHub CLI is optional and must already be installed/authenticated if selected.
-The GitHub adapter reconciles an existing open request on the same head/base, checks its
-head SHA, creates a request using explicit title/body files, or observes the recorded PR.
+The GitHub adapter looks up open, merged and closed requests on the source branch.
+A unique open or merged match must agree with the reviewed revision and destination.
+A closed match, conflicting target, ambiguous result or truncated history requires inspection.
+This protects retries when creation succeeded but its response was lost. Only an empty
+match set permits creation with the explicit title/body files.
 The receipt pins the repository, source branch, target branch and reviewed commit. Monitor
 rechecks all four plus the PR URL and number. For an older receipt missing those pins,
 inspect the existing PR and refresh the PR stage against the authorized target before
@@ -68,33 +71,47 @@ The request contains:
 - `repository`, `branch`, reviewed `head`, `base_ref`, `base_sha`;
 - `artifact_directory`, `idempotency_key`;
 - `prior_results`: successful adapter responses, useful for locating an already-created PR.
-- For deploy, `release` carries the approved `head`, `approval_digest` and `deployment`.
-  Approval requires `details.deployment` with nonempty `target`, `environment` and
-  `version` strings. Verify the authorized scope against the configured destination
-  before writing. Return the same three fields in `deployment` from the actual
-  service response. A missing or mismatched observation requires reconciliation.
-  Reopen release for older packets or approvals missing this binding. Inspect any
-  prior deployment before retrying. The approval stores the actor and decision,
-  while the execution receipt stores its own authorization, scope and approval digest.
-
-For example, after a user explicitly authorizes deploying billing v1 to staging, use
-
-```sh
-run-adapter deploy --authorization 'Deploy billing v1 to staging' \
-  --deployment-scope '{"target":"billing","environment":"staging","version":"v1"}'
-```
-
-Supply the original execution decision and derive the three fields independently from
-that decision and its context. A direct confirmation may refer to the scope just shown.
-The host verifies that the decision covers this exact execution. The runtime requires
-the fields to match the approved release before launching the adapter. It cannot infer
-all scope constraints from prose. Never substitute the approved scope for a missing,
-pending or conflicting execution decision.
+- For deploy, `release` carries the approved `head`, packet `approval_digest`,
+  `decision_digest` and `deployment`. Verify that the destination matches the authorized
+  target, environment and version **before** writing. Return these three fields as
+  `deployment` from the actual service response. Reconcile a missing or mismatched outcome.
 
 Relative command paths and arguments resolve from the consumer working directory. Placeholder
 substitution is limited to documented tokens in argv. Do not interpolate a shell string.
 The timeout covers the subprocess; on POSIX its process group is terminated on timeout.
 Diagnostics belong on stderr; adapter stdout is limited to one JSON response of at most 1 MiB.
+
+## Deployment decisions
+
+Use the current `decision_template` in `status` or `next`, separately for readiness and
+execution. Its default `pending` status grants nothing. The host verifies the actual
+person and latest message or approval record, including withdrawals, conditions,
+time limits and scope. The CLI cannot authenticate a message or infer every restriction
+from prose. Quote the user's actual decision. Never rewrite a refusal as approval.
+
+| Field | Meaning |
+| --- | --- |
+| `action`, `binding` | Keep the current template values. They identify the task, stage round, code and release packet. Execution also binds the readiness approval. |
+| `deployment` | Confirm the exact `target`, `environment` and `version` against the decision and its context. A direct reply may confirm the scope just displayed. |
+| `status` | Only `approved` permits the named action. Stop on `rejected`, `pending`, partial or unclear consent. |
+| `actor`, `source` | Actual approver and a retrievable message or approval reference. Match the readiness actor to `--actor`. |
+| `expires_at` | Include any deadline in ISO 8601 with time zone. Both decisions must be valid when deployment starts. |
+
+For example, if a user approved the release packet and separately authorized deploying
+billing v1 to staging, fill each current template with the corresponding actor, source
+and decision. Supply those JSON objects as follows.
+
+```sh
+approve release --actor user --note 'Approve this release packet' --decision "$READINESS_JSON"
+run-adapter deploy --authorization 'Deploy billing v1 to staging' --decision "$EXECUTION_JSON"
+```
+
+The optional `--deployment-scope` must exactly match `--decision` if supplied. Keep the
+execution decision with the receipt. If scope changes or readiness expires, is revoked
+or predates structured decisions, inspect any previous job and `reopen release` with a
+reason. For a withdrawn or corrected execution decision alone, `reopen deploy` to
+invalidate the prior binding. Obtain the applicable decision before starting a new
+write. Reopening cannot reverse external effects.
 
 ## Response
 

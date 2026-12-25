@@ -22,6 +22,11 @@ def packet(workflow, state: dict, summary: dict | None = None, *, with_context=T
     code = code or vcs.fingerprint(workflow.root)
     summary = workflow.summary(state, code=code) if summary is None else summary
     result = work_packet(workflow, state, summary, with_context=with_context, code=code)
+    if with_context:
+        from .context import references, stage_documents
+        result["references"] = stage_documents(state, result)
+        if result["action"]["kind"] not in {"finished", "repair_evidence", "inspect_execution"}:
+            result["inputs"] = references(workflow, state, module=result.get("module"))
     if state.get("monitor"):
         result["monitor"] = state["monitor"]
     stage, action = result["stage"], result["action"]
@@ -74,8 +79,14 @@ def packet(workflow, state: dict, summary: dict | None = None, *, with_context=T
         interrupted = next((run for run in action["runs"] if needs_reconciliation(run)), None)
         next_command = (command(workflow, "reconcile-run", interrupted["id"], "--reason", "<observed outcome>")
                         if interrupted else command(workflow, "status"))
-    elif action["kind"] in {"implement_task", "submit_module"} and blockers:
-        next_command = command(workflow, "verify-plan", "--module", result["module"])
+    elif action["kind"] in {"implement_task", "submit_module"}:
+        if blockers:
+            next_command = command(workflow, "verify-plan", "--module", result["module"])
+        elif result["assistance"] == "autonomous" and not any(
+                r.get("module") == result["module"] for r in current_runs):
+            next_command = result["verification_command"]
+        # Otherwise finish the actual task/checkpoint or inspect the existing receipts.
+        # Inspecting context again cannot establish a pass or justify rerunning checks.
     elif stage in {"review", "integration"} and action["kind"] in {"execute_skill", "diagnose"}:
         invalid_required = [invalid_checks[name] for name in names if name in invalid_checks]
         if blockers or not names:
@@ -102,9 +113,39 @@ def packet(workflow, state: dict, summary: dict | None = None, *, with_context=T
     return result
 
 
+def intake_template(state):
+    """Suggest linked IDs and an unambiguous command binding. Never assert product behavior."""
+    from .engineering import AREAS
+    from .quality import preview_checks
+    cfg = state["config"]
+    checks = {name: cfg["checks"][name].get("proof") for name in cfg["stage_checks"].get("review", [])}
+    candidates = [name for name, proof in checks.items() if proof in {"runtime", "artifact"}]
+    scenario = {"id": "primary", "acceptance": ["AC-1"], "level": "product", "steps": ["result"],
+                "executor": "", "proof": "", "environment": "", "procedure": "", "expected": "", "oracle": ""}
+    if len(candidates) == 1 and not preview_checks(state):
+        name = candidates[0]
+        scenario.update(executor="command", check=name, proof=checks[name])
+    details = {
+        "acceptance": ["AC-1"], "modules": [{"id": "core", "acceptance": ["AC-1"]}],
+        "tasks": {"core": [{"id": "implement", "acceptance": ["AC-1"], "summary": "", "verification": ""}]},
+        "feasibility": {"assessment": "", "risks": None},
+        "engineering": {area: {"reason": "", "checks": []} for area in AREAS},
+        "journey": {"entry": "", "terminal_outcome": "",
+                    "steps": [{"id": "result", "acceptance": ["AC-1"], "outcome": "", "proof": ""}]},
+        "scenarios": [scenario],
+    }
+    enabled = state["workflow"]["enabled"]
+    if not enabled["design"]:
+        details["approach"] = ""
+    if not enabled["test_design"]:
+        details["verification"] = ""
+    if state.get("observation"):
+        details["observation_fields"] = {}
+    return {"status": "pass", "summary": "", "artifacts": [], "findings": [], "details": details}
+
+
 def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, code: str) -> dict:
     from .cli import skill_for
-    from .context import references
     stage = current(state)
     result = {"task": workflow.task, "goal": state["goal"], "repository": str(workflow.root),
               "head": vcs.head(workflow.root), "fingerprint": code,
@@ -116,6 +157,8 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
     result["history_command"] = command(workflow, "context", "--all")
     if state.get("review_context"):
         result["review_context"] = state["review_context"]
+    if "decision_template" in summary:
+        result["decision_template"] = summary["decision_template"]
     if state["aborted"]:
         result["action"] = {"kind": "finished"}
         return result
@@ -134,10 +177,6 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
     if not stage:
         result["action"] = {"kind": "finished"}
         return result
-    # Recovery must remain available even when an upstream report is missing.
-    # Read references only after stale evidence and in-flight work are handled.
-    if with_context:
-        result["inputs"] = references(workflow, state)
     if state["stages"][stage]["status"] in {"waiting_human", "failed"}:
         result["action"] = {"kind": "approval" if state["stages"][stage]["status"] == "waiting_human" else "diagnose",
                             "stage": stage, "details": state["stages"][stage]}
@@ -145,18 +184,18 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
     base = Path(__file__).resolve().parent.parent
     result["skill"] = str(base / "skills" / skill_for(stage) / "SKILL.md")
     result["checks"] = state["config"]["stage_checks"].get(stage, [])
-    if stage == "intake" and state["workflow"]["profile"] == "codex":
-        result["result_template"] = {"status": "pass", "summary": "", "artifacts": [], "findings": [], "details": {}}
+    if stage == "intake" and state["workflow"]["profile"] == "codex" and with_context:
+        result["result_template"] = intake_template(state)
     if stage in {"intake", "review"}:
         from .engineering import AREAS
         result["engineering"] = {"areas": list(AREAS),
-                                 "instruction": "Assess details.engineering: reason and final-review checks per area; empty checks need an inapplicability reason. Applicable resource areas need measured budgets. Review can reuse an unchanged intake assessment."}
+                                 "instruction": "Supply details.engineering with reason and final-review checks per area. minimal_change.checks requires a regression. Other empty checks need an inapplicability reason. Applicable resource areas need measured budgets. Review can reuse an unchanged intake assessment."}
         if state.get("observation"):
             result["engineering"]["instruction"] += (
                 " Observation only: map details.observation_fields to source and missing behavior at intake"
                 " or standalone review. Compare results with the base including sink failure and timeout."
                 " Measure business_io_delta (io min=max=0). See references/review-scope.md.")
-    if stage == "review":
+    if stage == "review" and with_context:
         from . import review_scope
         scope = review_scope.inventory(workflow.root, state)
         result["review_scope"] = {"id": scope["id"], "base_sha": scope["base_sha"],
@@ -164,6 +203,8 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
                                   "required": list(scope["items"])[:20], "command": command(workflow, "review-scope")}
         if state.get("mr"):
             result["mr"] = state["mr"]
+    if stage in {"review", "integration"}:
+        result["verification_command"] = command(workflow, "verify")
     if stage == "review" and state["workflow"]["target"] != "local":
         result["review_preparation"] = {
             "commit_before_verification": True, "dirty": not vcs.clean(workflow.root),
@@ -172,6 +213,8 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
         if mapped == stage and with_context:
             from .capabilities import selection
             result["professional_method"] = {"slot": slot, **selection(workflow, state, slot)}
+    completion = (command(workflow, "plan", "--tasks", "<tasks.json>") if stage == "plan" else
+                  command(workflow, "submit", "--result", "<result.json>", "--next"))
     if stage == "implement":
         wave = state["waves"][state["wave_index"]] if state["wave_index"] < len(state["waves"]) else []
         active = [mid for mid in wave if state["modules"][mid]["status"] in {"running", "awaiting_host"}]
@@ -179,8 +222,8 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
         candidates = active + pending
         result["ready_modules"] = candidates if result["execution"]["delegation"] == "native" else candidates[:1]
         if not candidates:
-            result["action"] = {"kind": "merge_wave" if wave else "submit_stage",
-                                "command": command(workflow, "merge-wave") if wave else None}
+            result["action"] = ({"kind": "merge_wave", "command": command(workflow, "merge-wave")} if wave
+                                else {"kind": "submit_stage", "completion": completion})
             return result
         mid = candidates[0]
         module = state["modules"][mid]
@@ -188,13 +231,12 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
         done = {c["task"] for c in module.get("checkpoints", [])}
         remaining = [t for t in tasks if t["id"] not in done]
         result["module"] = mid
-        if with_context:
-            result["inputs"] = references(workflow, state, module=mid)
         result["worktree"] = module.get("worktree")
         result["acceptance"] = module["acceptance"]
         result["tasks"] = remaining[:1] if result["assistance"] == "guided" else remaining
-        result["check_commands"] = [command(workflow, "run-check", name, "--module", mid)
-                                    for name in state["config"]["stage_checks"].get("review", [])]
+        if result["assistance"] == "guided":
+            result["check_commands"] = [command(workflow, "run-check", name, "--module", mid)
+                                        for name in state["config"]["stage_checks"].get("review", [])]
         result["verification_command"] = command(workflow, "verify", "--module", mid)
         if module["status"] == "pending":
             action = {"kind": "prepare_module", "command": command(workflow, "prepare-module", mid)}
@@ -214,25 +256,31 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
                                              "--actor", "user", "--note", "<actual user approval>")}
         result["action"] = action
     else:
-        result["action"] = {"kind": "execute_skill", "completion": command(workflow, "submit", "--result", "<result.json>")}
+        result["action"] = {"kind": "execute_skill", "completion": completion}
     return result
 
 
 def advance(workflow) -> dict:
     with file_lock(workflow.lock_path):
         state = workflow.load(active=False, config_check=False)
-        result = packet(workflow, state)
+        stage = current(state)
+        if not stage or state["aborted"] or state["stages"][stage]["status"] != "pending":
+            return packet(workflow, state)
+        # Check freshness before a transition, but build only the packet the caller will use.
+        code = vcs.fingerprint(workflow.root)
+        summary = workflow.summary(state, code=code)
+        if summary["stale"] or any(run["status"] in {"running", "unresolved"} for run in state["runs"]):
+            return packet(workflow, state, summary, code=code)
     # Codex authors one decision packet. The core materializes its accepted plan;
     # it does not invent tasks, skip an approval, or re-author design documents.
-    if (state["workflow"]["profile"] == "codex" and result["status"] == "pending"
-            and result["action"]["kind"] not in {"inspect_execution", "repair_evidence"}):
-        if result["stage"] == "plan":
+    if state["workflow"]["profile"] == "codex":
+        if stage == "plan":
             intake = workflow.report_for(state, "intake")
             target = workflow.directory / "artifacts" / f"tasks-{uuid.uuid4().hex[:12]}.json"
             atomic_json(target, intake["details"]["tasks"])
             workflow.plan(str(target))
             return advance(workflow)
-        if result["stage"] == "design_approval" and not state["workflow"]["enabled"]["design"]:
+        if stage == "design_approval" and not state["workflow"]["enabled"]["design"]:
             intake = workflow.report_for(state, "intake")
             target = workflow.directory / "artifacts" / f"decision-{uuid.uuid4().hex[:12]}.json"
             details = intake["details"]
@@ -241,11 +289,9 @@ def advance(workflow) -> dict:
                                  "details": {"design_changes": details["design_changes"]} if "design_changes" in details else {}})
             submit(workflow, str(target))
             return advance(workflow)
-    if result["stage"] and result["status"] == "pending" and result["action"]["kind"] not in {"inspect_execution", "repair_evidence"}:
-        workflow.enter(result["stage"])
-        with file_lock(workflow.lock_path):
-            result = packet(workflow, workflow.load())
-    return result
+    workflow.enter(stage)
+    with file_lock(workflow.lock_path):
+        return packet(workflow, workflow.load())
 
 
 def submit(workflow, source: str) -> dict:
@@ -257,7 +303,13 @@ def submit(workflow, source: str) -> dict:
         state = workflow.load()
         stage = current(state)
         require(stage is not None, "Task is already complete")
-    workflow.enter(stage)
+        running = state["stages"][stage]["status"] == "running"
+        if running:
+            # The caller already entered this stage. Keep enter's freshness check,
+            # without constructing and discarding another full status summary.
+            workflow.consistent(state)
+    if not running:
+        workflow.enter(stage)
     with file_lock(workflow.lock_path):
         state = workflow.load()
         require(current(state) == stage, "Task advanced during submission")

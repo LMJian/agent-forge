@@ -5,7 +5,7 @@ description: "Apply approved schemas and code generation at the selected interfa
 
 # Interface updates
 
-Read [the runtime contract](../flow/references/runtime.md) and [the adapter contract](../../references/adapters.md). Run `next` for the selected `interfaces` stage only when selected and prior selected stages are complete.
+Use the current `next` packet and [adapter contract](../../references/adapters.md) for the selected interfaces stage.
 
 Apply [design changes](../../references/design-changes.md) before editing schemas or running a
 generator/mutating adapter. Verify that the concrete API/storage contract is explicitly approved;

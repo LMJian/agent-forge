@@ -15,6 +15,14 @@ from .model import HarnessError, digest, require, now
 from .storage import file_lock, inside, verify_snapshots
 
 
+def check_environment(environment):
+    # This host trace ID changes on each invocation. Make it unavailable to the
+    # reusable child as well as to its fingerprint. Other check inputs stay visible.
+    result = environment.copy()
+    result.pop("CODEX_TOOL_CALL_ID", None)
+    return result
+
+
 def inputs(workflow, state: dict, spec: dict, cwd: Path, *, scope=None) -> dict | None:
     policy = spec.get("reuse")
     if policy is None:
@@ -23,7 +31,7 @@ def inputs(workflow, state: dict, spec: dict, cwd: Path, *, scope=None) -> dict 
             "Reusable checks require builtin local execution; native environments need fresh checks")
     executable = spec["argv"][0].replace("{repo}", str(workflow.root)).replace(
         "{plugin_root}", str(Path(__file__).resolve().parent.parent))
-    environment = {k: v for k, v in workflow.check_env.items() if not k.startswith("HARNESS_")}
+    environment = {k: v for k, v in check_environment(workflow.check_env).items() if not k.startswith("HARNESS_")}
     resolved = (cwd / executable).resolve() if "/" in executable else shutil.which(executable, path=environment.get("PATH"))
     require(resolved and Path(resolved).is_file(), "Cannot fingerprint check executable")
     files = []

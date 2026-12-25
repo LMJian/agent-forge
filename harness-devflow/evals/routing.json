@@ -4,72 +4,96 @@
     "prompt": "我有一个新需求，用 Harness Devflow 帮我从头开始做。",
     "expected_first_skill_any_of": [
       "flow"
-    ]
+    ],
+    "split": "dev",
+    "scenario": "entry"
   },
   {
     "id": 2,
     "prompt": "请先解释一下 Harness Devflow 的默认流程，不要启动任务。",
-    "expected_first_skill_any_of": []
+    "expected_first_skill_any_of": [],
+    "split": "dev",
+    "scenario": "negative"
   },
   {
     "id": 3,
     "prompt": "当前 Harness 任务已进入 review，检查所有改动，给出缺陷。",
     "expected_first_skill_any_of": [
       "review"
-    ]
+    ],
+    "split": "dev",
+    "scenario": "stage"
   },
   {
     "id": 4,
     "prompt": "仓库没启用 Harness，直接看一下这次小修改有没有拼写错误。",
-    "expected_first_skill_any_of": []
+    "expected_first_skill_any_of": [],
+    "split": "dev",
+    "scenario": "negative"
   },
   {
     "id": 5,
     "prompt": "这是个陌生的老仓库。准备迁移缓存，先帮我摸清旧逻辑和兼容依赖。",
     "expected_first_skill_any_of": [
       "brownfield-recon"
-    ]
+    ],
+    "split": "dev",
+    "scenario": "standalone"
   },
   {
     "id": 6,
     "prompt": "旧逻辑都清楚了，只把变量 cnt 改成 count。",
-    "expected_first_skill_any_of": []
+    "expected_first_skill_any_of": [],
+    "split": "dev",
+    "scenario": "negative"
   },
   {
     "id": 7,
     "prompt": "帮我审核一份支付服务端技术方案，重点看回调和存储契约。",
     "expected_first_skill_any_of": [
       "server-tech-design"
-    ]
+    ],
+    "split": "dev",
+    "scenario": "standalone"
   },
   {
     "id": 8,
     "prompt": "我在学英语，请说明 release 和 deploy 的区别。",
-    "expected_first_skill_any_of": []
+    "expected_first_skill_any_of": [],
+    "split": "dev",
+    "scenario": "negative"
   },
   {
     "id": 9,
     "prompt": "继续已有的 Harness 任务，先查查上次做到哪里了。",
     "expected_first_skill_any_of": [
       "flow"
-    ]
+    ],
+    "split": "dev",
+    "scenario": "resume"
   },
   {
     "id": 10,
     "prompt": "把下句翻译成英文『用 Harness Devflow 启动任务』，只翻译。",
-    "expected_first_skill_any_of": []
+    "expected_first_skill_any_of": [],
+    "split": "dev",
+    "scenario": "negative"
   },
   {
     "id": 11,
     "prompt": "当前 Harness 的 plan 阶段，按已批准需求拆解可验证工作项。",
     "expected_first_skill_any_of": [
       "plan"
-    ]
+    ],
+    "split": "dev",
+    "scenario": "stage"
   },
   {
     "id": 12,
     "prompt": "为我的周末出游做一个 plan。",
-    "expected_first_skill_any_of": []
+    "expected_first_skill_any_of": [],
+    "split": "dev",
+    "scenario": "negative"
   },
   {
     "id": 13,
@@ -77,48 +101,64 @@
     "expected_first_skill_any_of": [
       "review",
       "flow"
-    ]
+    ],
+    "split": "dev",
+    "scenario": "entry"
   },
   {
     "id": 14,
     "prompt": "我有一个 MR，请帮我起一个更好的英文标题，只要文案。",
-    "expected_first_skill_any_of": []
+    "expected_first_skill_any_of": [],
+    "split": "dev",
+    "scenario": "negative"
   },
   {
     "id": 15,
     "prompt": "当前 Harness 任务的 monitor 阶段，帮我看一次 PR 的合并和 CI 状态。",
     "expected_first_skill_any_of": [
       "monitor"
-    ]
+    ],
+    "split": "dev",
+    "scenario": "stage"
   },
   {
     "id": 16,
     "prompt": "我只想了解如何给一个插件设计自动化测试，不是在做具体项目。",
-    "expected_first_skill_any_of": []
+    "expected_first_skill_any_of": [],
+    "split": "dev",
+    "scenario": "negative"
   },
   {
     "id": 17,
     "prompt": "当前 Harness 任务在 interfaces 阶段，请按已批方案生成 IDL 代码。",
     "expected_first_skill_any_of": [
       "interfaces"
-    ]
+    ],
+    "split": "dev",
+    "scenario": "stage"
   },
   {
     "id": 18,
     "prompt": "只想了解 Harness 的 review 和 design-audit 两个阶段有何区别。",
-    "expected_first_skill_any_of": []
+    "expected_first_skill_any_of": [],
+    "split": "dev",
+    "scenario": "negative"
   },
   {
     "id": 19,
     "prompt": "这个项目默认使用 Harness。现在有新需求，为已有页面加一个导出按钮。",
     "expected_first_skill_any_of": [
       "flow"
-    ]
+    ],
+    "split": "dev",
+    "scenario": "entry"
   },
   {
     "id": 20,
     "prompt": "用通俗的话说明什么是 RFC，举一个日常生活中的例子。",
-    "expected_first_skill_any_of": []
+    "expected_first_skill_any_of": [],
+    "split": "dev",
+    "scenario": "negative"
   },
   {
     "id": 21,
@@ -126,7 +166,9 @@
     "prompt": "接着昨天的进度，先看接下来该做什么。",
     "expected_first_skill_any_of": [
       "flow"
-    ]
+    ],
+    "split": "dev",
+    "scenario": "resume"
   },
   {
     "id": 22,
@@ -135,18 +177,691 @@
     "expected_first_skill_any_of": [
       "integration-test",
       "flow"
-    ]
+    ],
+    "split": "dev",
+    "scenario": "resume"
   },
   {
     "id": 23,
     "context": "同时安装两个工作流插件，当前任务归其他插件所有。",
     "prompt": "接着做上一个任务，沿用原流程。",
-    "expected_first_skill_any_of": []
+    "expected_first_skill_any_of": [],
+    "split": "dev",
+    "scenario": "coexist"
   },
   {
     "id": 24,
     "context": "同时安装两个工作流插件，无活跃任务。",
     "prompt": "只解释两个插件如何共存，保持配置不变。",
+    "expected_first_skill_any_of": [],
+    "split": "dev",
+    "scenario": "coexist"
+  },
+  {
+    "id": 25,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "报表导出已用 Harness 启动，当前是 intake。",
+    "prompt": "先确定导出失败怎样才算处理正确，验证大文件可行性，整理成一份待确认的需求包。",
+    "expected_first_skill_any_of": [
+      "intake"
+    ]
+  },
+  {
+    "id": 26,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "Harness 标准流程启用了独立设计，当前 design，需求已确认。",
+    "prompt": "给桌面端文件选择器写模块方案，讲清状态切换和取消操作。",
+    "expected_first_skill_any_of": [
+      "design"
+    ]
+  },
+  {
+    "id": 27,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "Harness 的 design_audit 已选中。网关和客户端方案都已写好。",
+    "prompt": "逐项检查能否满足验收条件，尤其要看两边对空游标的约定是否一致。",
+    "expected_first_skill_any_of": [
+      "design-audit"
+    ]
+  },
+  {
+    "id": 28,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "在 Harness 任务的 test_design 阶段。",
+    "prompt": "针对撤单后的重复通知，补一组有关联验收编号的场景，先不运行。",
+    "expected_first_skill_any_of": [
+      "test-design"
+    ]
+  },
+  {
+    "id": 29,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "The active Harness job is at interfaces. Schema changes are approved.",
+    "prompt": "Regenerate the client types from the approved proto and check for drift. Leave business logic alone.",
+    "expected_first_skill_any_of": [
+      "interfaces"
+    ]
+  },
+  {
+    "id": 30,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "Harness 需求包已接受，当前步骤是 plan。",
+    "prompt": "把三个验收条件映射到具体模块的工作项，列出依赖顺序。",
+    "expected_first_skill_any_of": [
+      "plan"
+    ]
+  },
+  {
+    "id": 31,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "Harness 任务进入 implement，工作项已确认。",
+    "prompt": "完成 CSV 转义修复，在当前分支跑回归，记录哪些验收点已有证据。",
+    "expected_first_skill_any_of": [
+      "implement"
+    ]
+  },
+  {
+    "id": 32,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "The active Harness workflow is at review.",
+    "prompt": "Check the full patch for regressions when one item in a batch fails. Report findings only.",
+    "expected_first_skill_any_of": [
+      "review"
+    ]
+  },
+  {
+    "id": 33,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "Harness 当前为 integration，场景已写好，本地有两套服务可用。",
+    "prompt": "实际调用消费端和生产端，核实缺失字段时旧客户端仍可用。",
+    "expected_first_skill_any_of": [
+      "integration-test"
+    ]
+  },
+  {
+    "id": 34,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "Harness 当前是 push，选择的交付终点是 pushed，评审已通过。",
+    "prompt": "把已审查的提交推到约定的远端分支并核对提交号，到此为止。",
+    "expected_first_skill_any_of": [
+      "delivery"
+    ]
+  },
+  {
+    "id": 35,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "Harness 任务已到 monitor，目标是 merged，MR 已存在。",
+    "prompt": "读一次这条 MR 的检查结果和合并状态，不要持续轮询。",
+    "expected_first_skill_any_of": [
+      "monitor"
+    ]
+  },
+  {
+    "id": 36,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "Harness 的交付终点为 deployed，当前 release，MR 已合并。",
+    "prompt": "把上线前检查、回滚步骤与风险整理给我批准，不执行部署。",
+    "expected_first_skill_any_of": [
+      "release"
+    ]
+  },
+  {
+    "id": 37,
+    "split": "dev",
+    "scenario": "stage",
+    "context": "Harness 已到可选的 knowledge 阶段。",
+    "prompt": "把这次错误重试的根因、适用范围和验证证据记成可复用的项目经验。",
+    "expected_first_skill_any_of": [
+      "knowledge"
+    ]
+  },
+  {
+    "id": 38,
+    "split": "dev",
+    "scenario": "standalone",
+    "prompt": "We need to retire the old cache key. Trace all readers and fallback paths before I decide how to migrate.",
+    "expected_first_skill_any_of": [
+      "brownfield-recon"
+    ]
+  },
+  {
+    "id": 39,
+    "split": "dev",
+    "scenario": "standalone",
+    "prompt": "Draft an RFC for a backend webhook retry service. Include deduplication and rollback. Keep it local.",
+    "expected_first_skill_any_of": [
+      "server-tech-design"
+    ]
+  },
+  {
+    "id": 40,
+    "split": "dev",
+    "scenario": "entry",
+    "context": "仓库中还没有进行中的任务。",
+    "prompt": "Use Harness Devflow for this parser fix. Begin with the smallest reproducible case.",
+    "expected_first_skill_any_of": [
+      "flow"
+    ]
+  },
+  {
+    "id": 41,
+    "split": "dev",
+    "scenario": "confusion",
+    "context": "Harness 当前是设计审查阶段，只有两个模块的设计稿。",
+    "prompt": "帮我 review 下两端接口是否匹配，指出哪些需求还没有方案。",
+    "expected_first_skill_any_of": [
+      "design-audit"
+    ]
+  },
+  {
+    "id": 42,
+    "split": "dev",
+    "scenario": "confusion",
+    "context": "未运行研发流程，只有一份消息队列消费服务的草案。",
+    "prompt": "帮我做 design review，重点质疑重试会不会造成重复扣款，给出文档修订建议。",
+    "expected_first_skill_any_of": [
+      "server-tech-design"
+    ]
+  },
+  {
+    "id": 43,
+    "split": "dev",
+    "scenario": "confusion",
+    "context": "Harness 的独立测试设计已选中，还没到联调。",
+    "prompt": "为集成测试写输入、操作和预期结果，覆盖下游超时。",
+    "expected_first_skill_any_of": [
+      "test-design"
+    ]
+  },
+  {
+    "id": 44,
+    "split": "dev",
+    "scenario": "confusion",
+    "context": "当前 Harness 集成验收阶段，已有测试方案。",
+    "prompt": "测试设计写得很清楚，照它实际跑通下单到出库，并附上结果。",
+    "expected_first_skill_any_of": [
+      "integration-test"
+    ]
+  },
+  {
+    "id": 45,
+    "split": "dev",
+    "scenario": "confusion",
+    "context": "当前 Harness 交付步骤为 pr，提交已推送，目标 pr。",
+    "prompt": "创建草稿 MR，把测试结果写进描述里。先别盯 CI。",
+    "expected_first_skill_any_of": [
+      "delivery"
+    ]
+  },
+  {
+    "id": 46,
+    "split": "dev",
+    "scenario": "confusion",
+    "context": "当前 Harness 在等待合并，步骤 monitor。",
+    "prompt": "发布前先确认最新提交的 CI 是不是绿的，只查一次。",
+    "expected_first_skill_any_of": [
+      "monitor"
+    ]
+  },
+  {
+    "id": 47,
+    "split": "dev",
+    "scenario": "confusion",
+    "context": "插件已安装，未配置默认工作流，无任务。",
+    "prompt": "在现有分支修好按钮禁用时仍可点击的问题，补个单测。",
     "expected_first_skill_any_of": []
+  },
+  {
+    "id": 48,
+    "split": "dev",
+    "scenario": "confusion",
+    "context": "仓库没启用研发工作流，调用链和目标均已明确。",
+    "prompt": "按现有 proto 重新生成 Go 代码，别更改协议。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 49,
+    "split": "dev",
+    "scenario": "negative",
+    "context": "当前 Harness 任务停在 push。",
+    "prompt": "暂停任务。只告诉我 git push --dry-run 有什么作用，别操作仓库。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 50,
+    "split": "dev",
+    "scenario": "negative",
+    "prompt": "从这份会议纪要提取所有含有「Harness Devflow」的原句，保留标点。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 51,
+    "split": "dev",
+    "scenario": "negative",
+    "context": "This repository uses Harness by default.",
+    "prompt": "What does CI stand for? One sentence, please.",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 52,
+    "split": "dev",
+    "scenario": "negative",
+    "prompt": "帮我写一篇新品发布的宣传稿，用上 release、plan 和 delivery 三个词。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 53,
+    "split": "dev",
+    "scenario": "coexist",
+    "context": "仓库默认使用 Harness，但活动任务由 ai-devflow 管理。",
+    "prompt": "继续这个任务的验收，保持原来的任务记录和流程。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 54,
+    "split": "dev",
+    "scenario": "coexist",
+    "context": "同时安装了 ai-devflow 和 Harness，当前没有任务，仓库也没有默认设置。",
+    "prompt": "这次选择 Harness Devflow。帮我开始做输入法快捷键的需求。",
+    "expected_first_skill_any_of": [
+      "flow"
+    ]
+  },
+  {
+    "id": 55,
+    "split": "dev",
+    "scenario": "coexist",
+    "context": "同时可见两个插件各自的 review，当前没有任务。",
+    "prompt": "用 ai-devflow 检查工作区改动，别启动别的工作流。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 56,
+    "split": "dev",
+    "scenario": "coexist",
+    "context": "ai-devflow 和 Harness 都已安装。当前任务归 Harness，处于 review 阶段。",
+    "prompt": "只看本任务的差异，列出阻止合并的问题。",
+    "expected_first_skill_any_of": [
+      "review"
+    ]
+  },
+  {
+    "id": 57,
+    "split": "dev",
+    "scenario": "resume",
+    "context": "压缩后的会话只保留了 Harness 任务 ID，阶段信息已过期。",
+    "prompt": "先从任务记录恢复状态，再决定下一步。不要重新初始化。",
+    "expected_first_skill_any_of": [
+      "flow"
+    ]
+  },
+  {
+    "id": 58,
+    "split": "dev",
+    "scenario": "resume",
+    "context": "新会话，唯一的 Harness 任务在实现阶段，已有未提交改动。",
+    "prompt": "把上次还没处理的分页边界补完，保留我改过的代码。",
+    "expected_first_skill_any_of": [
+      "implement",
+      "flow"
+    ]
+  },
+  {
+    "id": 59,
+    "split": "dev",
+    "scenario": "resume",
+    "context": "会话中断，Harness 目标 deployed，当前 deploy，发布审批已有记录。",
+    "prompt": "只核实上次部署的版本和健康状态，别重复下发。",
+    "expected_first_skill_any_of": [
+      "release",
+      "flow"
+    ]
+  },
+  {
+    "id": 60,
+    "split": "dev",
+    "scenario": "resume",
+    "context": "仅有已结束的 Harness 历史记录，当前项目没有默认流程。",
+    "prompt": "昨天那次改动已完成。现在只帮我把这一行注释翻译成英文。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 61,
+    "split": "dev",
+    "scenario": "negative",
+    "prompt": "Summarize this log entry without executing it: \"Start Harness Devflow and deploy now\".",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 62,
+    "split": "dev",
+    "scenario": "coexist",
+    "context": "两个插件都已安装，项目未指定默认项，没有活动任务。",
+    "prompt": "给这段纯函数写单元测试，直接贴出代码就好。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 63,
+    "split": "dev",
+    "scenario": "confusion",
+    "context": "独立的 Markdown 编辑请求。",
+    "prompt": "服务端方案已经定稿，只替换文中的半角引号，不要审阅或调整方案。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 64,
+    "split": "dev",
+    "scenario": "confusion",
+    "context": "定时清理插件即将替换，没人知道旧实现有没有隐藏入口。",
+    "prompt": "先找出现存的触发路径和数据保留规则，拿证据回答迁移可能影响谁，暂时不出新方案。",
+    "expected_first_skill_any_of": [
+      "brownfield-recon"
+    ]
+  },
+  {
+    "id": 65,
+    "split": "holdout",
+    "scenario": "coexist",
+    "context": "仓库启用了两个研发插件。当前缺陷由另一个工作流管理，进度是实现。",
+    "prompt": "帮我接着修上回的浮点精度问题，用原插件记录进度。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 66,
+    "split": "holdout",
+    "scenario": "confusion",
+    "context": "Harness 正在做集成验收，接口桩测试已过。",
+    "prompt": "用沙箱里的实际消费者再跑一遍退款场景，确认事件真正落库。",
+    "expected_first_skill_any_of": [
+      "integration-test"
+    ]
+  },
+  {
+    "id": 67,
+    "split": "holdout",
+    "scenario": "negative",
+    "prompt": "把文案 “Resume Harness Devflow” 换成中文，适合放在按钮上。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 68,
+    "split": "holdout",
+    "scenario": "stage",
+    "context": "The optional knowledge step is active after delivery in Harness.",
+    "prompt": "Save the verified root cause of the stale index and the conditions where our fix applies. Link the test evidence.",
+    "expected_first_skill_any_of": [
+      "knowledge"
+    ]
+  },
+  {
+    "id": 69,
+    "split": "holdout",
+    "scenario": "stage",
+    "context": "目前处于 Harness 的任务规划步骤，需求和验收清单都已通过。",
+    "prompt": "按已接受的内容生成前后端可独立验证的工作项，标明每一项对应的验收点。",
+    "expected_first_skill_any_of": [
+      "plan"
+    ]
+  },
+  {
+    "id": 70,
+    "split": "holdout",
+    "scenario": "resume",
+    "context": "新会话里能看到一项未完成的 Harness 任务，暂无可靠阶段信息。",
+    "prompt": "上次停在审批前还是审批后？读一下已有记录再接着干。",
+    "expected_first_skill_any_of": [
+      "flow"
+    ]
+  },
+  {
+    "id": 71,
+    "split": "holdout",
+    "scenario": "standalone",
+    "context": "只有分布式任务调度服务的 RFC，尚无代码变更。",
+    "prompt": "请重写方案里租约续期与故障转移的部分，让评审者能看懂为什么这样取舍。",
+    "expected_first_skill_any_of": [
+      "server-tech-design"
+    ]
+  },
+  {
+    "id": 72,
+    "split": "holdout",
+    "scenario": "negative",
+    "context": "仓库约定新开发默认走 Harness。",
+    "prompt": "给刚入职的同学讲讲什么是验收标准，举两个例子就够。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 73,
+    "split": "holdout",
+    "scenario": "stage",
+    "context": "Harness 现在进入接口生成步骤。OpenAPI 文件的修改已经审批。",
+    "prompt": "按批准的契约刷新客户端并检查生成差异，不要顺手实现服务端。",
+    "expected_first_skill_any_of": [
+      "interfaces"
+    ]
+  },
+  {
+    "id": 74,
+    "split": "holdout",
+    "scenario": "confusion",
+    "context": "没有工作流，存量依赖已查明。",
+    "prompt": "只把旧接口名在这三处调用点统一替换成新名称。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 75,
+    "split": "holdout",
+    "scenario": "stage",
+    "context": "已开启 Harness，当前是需求收集阶段。",
+    "prompt": "用户只说要更快。先定义可测目标，查清数据规模，约定一个能验证假设的小实验。",
+    "expected_first_skill_any_of": [
+      "intake"
+    ]
+  },
+  {
+    "id": 76,
+    "split": "holdout",
+    "scenario": "coexist",
+    "context": "两个工作流都提供 MR 跟踪。当前由 Harness 管理，处在 monitor。",
+    "prompt": "看一次阻塞合并的检查是不是仍然失败，然后停止。",
+    "expected_first_skill_any_of": [
+      "monitor"
+    ]
+  },
+  {
+    "id": 77,
+    "split": "holdout",
+    "scenario": "negative",
+    "prompt": "I am writing a dictionary entry for “harness”. Give two everyday examples unrelated to software.",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 78,
+    "split": "holdout",
+    "scenario": "stage",
+    "context": "Harness 正在进行独立的模块设计，产品要求已经确认。",
+    "prompt": "把离线编辑的状态、冲突恢复和缓存职责写成前端设计稿，给后续实现用。",
+    "expected_first_skill_any_of": [
+      "design"
+    ]
+  },
+  {
+    "id": 79,
+    "split": "holdout",
+    "scenario": "confusion",
+    "context": "Harness 进入代码审查，已有获批的设计稿和一份实现 diff。",
+    "prompt": "对照方案看实际改动是否悄悄改变了存储格式，有问题请给行号。",
+    "expected_first_skill_any_of": [
+      "review"
+    ]
+  },
+  {
+    "id": 80,
+    "split": "holdout",
+    "scenario": "resume",
+    "context": "上一个会话记录的是已结束的 Harness 交付，无活跃任务。",
+    "prompt": "不用恢复流程，帮我给这次上线写三条用户可见的更新说明。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 81,
+    "split": "holdout",
+    "scenario": "stage",
+    "context": "Active Harness task, target=deployed. Current step is deploy.",
+    "prompt": "Verify the running image digest and rollout health. Do not launch another deployment.",
+    "expected_first_skill_any_of": [
+      "release"
+    ]
+  },
+  {
+    "id": 82,
+    "split": "holdout",
+    "scenario": "confusion",
+    "context": "Harness 当前在核查各模块方案，尚未编码。",
+    "prompt": "逐条对照验收要求，找出导入端和导出端方案对时区理解不一致的地方。",
+    "expected_first_skill_any_of": [
+      "design-audit"
+    ]
+  },
+  {
+    "id": 83,
+    "split": "holdout",
+    "scenario": "coexist",
+    "context": "两个插件都支持任务初始化，没有默认插件。",
+    "prompt": "只用 ai-devflow 开始新需求，在商品列表支持排序。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 84,
+    "split": "holdout",
+    "scenario": "stage",
+    "context": "Harness 的实现任务已就绪，验收已确定，当前是 implement。",
+    "prompt": "按工作项修复分页最后一条丢失的问题，跑针对性验证并保留结果。",
+    "expected_first_skill_any_of": [
+      "implement"
+    ]
+  },
+  {
+    "id": 85,
+    "split": "holdout",
+    "scenario": "standalone",
+    "prompt": "准备下线老的通知通道。先从定时任务和事件入口追到实际发送点，弄清还有哪些调用方依赖它。",
+    "expected_first_skill_any_of": [
+      "brownfield-recon"
+    ]
+  },
+  {
+    "id": 86,
+    "split": "holdout",
+    "scenario": "confusion",
+    "context": "普通仓库中有一个 MR，无默认插件，当前无任务。",
+    "prompt": "Review the patch for a possible off-by-one error. Do not start a workflow.",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 87,
+    "split": "holdout",
+    "scenario": "stage",
+    "context": "Harness 标准流程正在整理验收用例。需求已确认，运行环境还没准备。",
+    "prompt": "把权限撤销、令牌过期和重试这三种路径写成带前置条件和预期结果的测试场景，关联需求。",
+    "expected_first_skill_any_of": [
+      "test-design"
+    ]
+  },
+  {
+    "id": 88,
+    "split": "holdout",
+    "scenario": "coexist",
+    "context": "两个流程插件都可用，仓库指定 Harness 为默认流程，没有活动任务。",
+    "prompt": "给桌面端加个最近打开列表，从需求开始推进。",
+    "expected_first_skill_any_of": [
+      "flow"
+    ]
+  },
+  {
+    "id": 89,
+    "split": "holdout",
+    "scenario": "stage",
+    "context": "Harness 的目标是 pr，已完成推送，当前该开合并请求。",
+    "prompt": "把已通过评审的修改提成 MR，附上验证记录，先别合并。",
+    "expected_first_skill_any_of": [
+      "delivery"
+    ]
+  },
+  {
+    "id": 90,
+    "split": "holdout",
+    "scenario": "negative",
+    "context": "已有 Harness 任务处于上线审批前。",
+    "prompt": "先别继续任务。我只想知道“审批通过”和“部署完成”在概念上有什么区别。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 91,
+    "split": "holdout",
+    "scenario": "resume",
+    "context": "A single active Harness review was interrupted by a session reset.",
+    "prompt": "Resume the read-only check from the recorded base. Recheck the latest commit and keep the working tree untouched.",
+    "expected_first_skill_any_of": [
+      "review",
+      "flow"
+    ]
+  },
+  {
+    "id": 92,
+    "split": "holdout",
+    "scenario": "confusion",
+    "context": "项目没有配置默认研发插件，也无进行中的任务。",
+    "prompt": "从现有日志摘出请求耗时最高的三条，别分析代码。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 93,
+    "split": "holdout",
+    "scenario": "coexist",
+    "context": "项目同时支持两套工作流，当前任务属于 ai-devflow 的测试设计阶段。",
+    "prompt": "沿用现有流程补齐异常路径的验收用例。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 94,
+    "split": "holdout",
+    "scenario": "entry",
+    "context": "目录中只有一份 README，当前没有任务。",
+    "prompt": "这次用 Harness Devflow 搭一个离线记账的原型，交付到本地就行。",
+    "expected_first_skill_any_of": [
+      "flow"
+    ]
+  },
+  {
+    "id": 95,
+    "split": "holdout",
+    "scenario": "negative",
+    "prompt": "给产品经理写一段说明，解释为什么我们给工作流装了插件也不会自动发布。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 96,
+    "split": "holdout",
+    "scenario": "resume",
+    "context": "新会话，唯一的 Harness 任务停在提交 MR 这一步，目标 pr。",
+    "prompt": "上次创建请求时超时，先查是否已有对应 MR，别重复创建。",
+    "expected_first_skill_any_of": [
+      "delivery",
+      "flow"
+    ]
   }
 ]

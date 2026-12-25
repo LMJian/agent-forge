@@ -5,7 +5,7 @@ description: "Materialize acceptance-mapped tasks for an active Harness plan sta
 
 # Implementation planning
 
-Read [the runtime contract](../flow/references/runtime.md). Run `next` for the selected `plan` stage after the selected upstream stages. Read intake and any selected design/test/interface artifacts.
+Use the current `next` packet and selected intake, design, test and interface evidence.
 
 For `profile=codex`, `next` generates the plan from accepted intake tasks and returns the next
 action. Follow that action; do not author another plan or a parallel task list. The host's native

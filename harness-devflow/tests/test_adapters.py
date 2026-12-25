@@ -237,7 +237,7 @@ class GitHubContractTests(RepoCase):
     def test_same_branch_and_head_in_a_fork_does_not_identify_the_reviewed_pr(self):
         request = {"stage": "pr", "branch": "feature/example", "head": "abc"}
         args = argparse.Namespace(repo="owner/repo", base="main", body_file="unused", title_file="unused")
-        fork = {"number": 7, "url": "https://example.test/pr/7", "headRefOid": "abc", "isCrossRepository": True}
+        fork = {"number": 7, "state": "OPEN", "url": "https://example.test/pr/7", "headRefOid": "abc", "isCrossRepository": True}
         with patch.object(github, "call", return_value=[fork]) as api, self.assertRaisesRegex(ValueError, "fork"):
             github.process(request, args)
         self.assertEqual(api.call_count, 1)
@@ -245,7 +245,7 @@ class GitHubContractTests(RepoCase):
     def test_existing_pr_is_reused_without_create(self):
         request = {"stage": "pr", "branch": "feature/example", "head": "abc"}
         args = argparse.Namespace(repo="owner/repo", base="main", body_file="unused", title_file="unused")
-        pr = {"number": 7, "url": "https://example.test/pr/7", "headRefOid": "abc", "isCrossRepository": False,
+        pr = {"number": 7, "state": "OPEN", "url": "https://example.test/pr/7", "headRefOid": "abc", "isCrossRepository": False,
               "baseRefName": "main", "headRefName": "feature/example"}
         with patch.object(github, "call", return_value=[pr]) as api:
             result = github.process(request, args)
@@ -257,7 +257,7 @@ class GitHubContractTests(RepoCase):
     def test_monitor_requires_the_recorded_base_source_and_revision(self):
         request = {"stage": "pr", "branch": "feature/example", "head": "abc"}
         args = argparse.Namespace(repo="owner/repo", base="main", body_file="unused", title_file="unused")
-        pr = {"number": 7, "url": "https://example.test/owner/repo/pull/7", "headRefOid": "abc",
+        pr = {"number": 7, "state": "OPEN", "url": "https://example.test/owner/repo/pull/7", "headRefOid": "abc",
               "isCrossRepository": False, "baseRefName": "main", "headRefName": "feature/example"}
         with patch.object(github, "call", return_value=[pr]) as api:
             prior = github.process(request, args)
@@ -284,5 +284,5 @@ class GitHubContractTests(RepoCase):
     def test_remote_head_mismatch_is_not_silently_accepted(self):
         request = {"stage": "pr", "branch": "feature/example", "head": "abc"}
         args = argparse.Namespace(repo="owner/repo", base="main", body_file="unused", title_file="unused")
-        with patch.object(github, "call", return_value=[{"number": 7, "url": "url", "headRefOid": "other"}]), self.assertRaisesRegex(ValueError, "head does not match"):
+        with patch.object(github, "call", return_value=[{"number": 7, "state": "OPEN", "url": "url", "baseRefName": "main", "headRefOid": "other"}]), self.assertRaisesRegex(ValueError, "head does not match"):
             github.process(request, args)

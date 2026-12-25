@@ -10,7 +10,8 @@ import uuid
 from . import git as vcs
 from . import executors
 from .hosts import module_path, resolve
-from .engine import Workflow, current, release_decision
+from .consent import check_expiry, decision_template, decision_time, release_decision
+from .engine import Workflow, current
 from .model import HarnessError, digest, nonempty, now, require
 from .storage import atomic_json, file_lock, inside, snapshots, verify_snapshots
 
@@ -36,10 +37,10 @@ def validate_response(response: object, stage: str) -> dict:
 
 def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None = None,
         module: str | None = None, scopes: list[str] | None = None, keywords: list[str] | None = None,
-        deployment_scope: dict | None = None) -> dict:
+        deployment_scope: dict | None = None, decision: dict | None = None) -> dict:
     require(kind in {"check", "adapter", "capability"}, "Unknown command kind")
-    require(deployment_scope is None or (kind == "adapter" and name == "deploy"),
-            "--deployment-scope applies only to the deploy adapter")
+    require((deployment_scope is None and decision is None) or (kind == "adapter" and name == "deploy"),
+            "--deployment-scope and --decision apply only to the deploy adapter")
     with file_lock(workflow.lock_path):
         state = workflow.load()
         workflow.consistent(state, recover_checks=kind == "check" and module is None)
@@ -69,11 +70,6 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
                 enforce(workflow, state)
             if spec["effect"] == "external":
                 nonempty(authorization, "authorization (quote the user's existing authorization)")
-            if stage == "deploy":
-                release_decision(authorization, execute=True)
-                release = workflow.approved_release(state)
-                require(deployment_scope == release["deployment"],
-                        "Provide --deployment-scope from execution consent matching the approved target, environment and version")
         elif kind == "check":
             probe = stage == "intake" and state["workflow"]["profile"] == "codex"
             require(probe or stage in {"implement", "review", "integration"}, "Checks cannot run in this stage")
@@ -108,7 +104,7 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
         if kind == "check" and "scope" in spec:
             from .check_scope import select
             scope = select(cwd, state["base_sha"], spec["scope"])
-        from .reuse import inputs as reuse_inputs
+        from .reuse import check_environment, inputs as reuse_inputs
         reusable = (reuse_inputs(workflow, state, spec, cwd, scope=scope)
                     if kind == "check" and execution["command"] == "builtin" else None)
         run_inputs = {"task": workflow.task, "stage": stage, "epoch": epoch,
@@ -119,12 +115,22 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
             run_inputs["scope"] = scope
         token = digest(run_inputs)
         directory = inside(workflow.root, workflow.directory / "commands" / run_id)
+        started_at = decision_time() if stage == "deploy" else now()
+        if stage == "deploy":
+            require(not any(r["kind"] == "adapter" and r["stage"] == stage and r["epoch"] == epoch and
+                            r["status"] == "passed" for r in state["runs"]),
+                    "Deployment already passed; submit its receipt or inspect it before reopening deploy")
+            release = workflow.approved_release(state, at=started_at)
+            require(deployment_scope is None or deployment_scope == release["deployment"],
+                    "--deployment-scope must match the approved target, environment and version")
+            release_decision(authorization, decision=decision, execute=True, at=started_at,
+                             expected=decision_template(state, stage, release["deployment"]))
         directory.mkdir(parents=True)
         budget_inputs = snapshots(cwd, spec["budget"]["inputs"]) if kind == "check" and "budget" in spec else []
         receipt = {"id": run_id, "kind": kind, "name": name, "stage": stage, "epoch": epoch,
                    "module": module, "status": "running", "fingerprint": code,
                    "provider": execution["command"], "host": execution["host"],
-                   "config_hash": state["execution_hash"], "started_at": now(), "owner_pid": os.getpid(),
+                   "config_hash": state["execution_hash"], "started_at": started_at, "owner_pid": os.getpid(),
                    "authorization": authorization, "idempotency_key": token,
                    "argv": spec["argv"], "cwd": str(cwd),
                    "stdout": str(directory / "stdout.log"), "stderr": str(directory / "stderr.log")}
@@ -145,13 +151,14 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
                                      if r["kind"] == "adapter" and r["status"] == "passed"]}
         if stage == "deploy":
             request["release"] = receipt["release"] = release
-            receipt["deployment_scope"] = deployment_scope
+            receipt["decision"] = decision
+            receipt["deployment_scope"] = decision["deployment"]
         if scope is not None:
             request["check_scope"] = receipt["scope"] = scope
         atomic_json(directory / "request.json", request)
         workflow.save(state, "command_started", run_id=run_id, stage=stage)
     # Do not hold a state lock over external I/O. Parallel module checks remain independent.
-    environment = os.environ.copy()
+    environment = check_environment(os.environ) if reusable else os.environ.copy()
     environment.update(HARNESS_REQUEST=str(directory / "request.json"),
                        HARNESS_TASK=workflow.task, HARNESS_STAGE=stage,
                        HARNESS_IDEMPOTENCY_KEY=token)
@@ -182,6 +189,13 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
             workflow.save(latest, "command_spawned", run_id=run_id)
 
     try:
+        if stage == "deploy":
+            # Writing the request and the durable receipt may have crossed a deadline.
+            result["outcome"] = "denied"
+            result["dispatch_checked_at"] = decision_time()
+            check_expiry(state["stages"]["release"]["approval"]["decision"], result["dispatch_checked_at"])
+            check_expiry(decision, result["dispatch_checked_at"])
+            result["outcome"] = "unknown"
         result.update(executors.execute(provider=execution["command"], host=state["config"]["host"],
                       run_id=run_id, argv=expand(spec["argv"]), cwd=cwd, environment=environment,
                       timeout=spec.get("timeout_seconds", state["config"]["check_timeout_seconds"]),
@@ -240,7 +254,8 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
     with file_lock(workflow.lock_path):
         latest = workflow.load(active=False, config_check=False)
         receipt = next(r for r in latest["runs"] if r["id"] == run_id)
-        receipt.update(result, finished_at=now(), duration_seconds=round(time.monotonic() - began, 3))
+        receipt.update(result, finished_at=decision_time() if stage == "deploy" else now(),
+                       duration_seconds=round(time.monotonic() - began, 3))
         receipt["status"] = "failed" if result["error"] else (
             "pending" if kind == "adapter" and result["response"]["status"] == "pending" else "passed")
         # A check cannot validate bytes that it mutated. An interface adapter may deliberately

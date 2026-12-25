@@ -67,6 +67,20 @@ class ProfileTests(RepoCase):
         self.assertEqual(receipt["status"], "passed", receipt)
         return self.flow.complete(stage, str(self.report(stage, adapter_run=receipt["id"])))
 
+    def test_light_intake_lists_engineering_without_a_resource_budget(self):
+        from harness import guidance
+        from harness.engineering import AREAS
+        packet = guidance.advance(self.flow)
+        self.assertEqual(packet["stage"], "intake")
+        self.assertEqual(set(packet["engineering"]["areas"]), set(AREAS))
+        self.assertIn("minimal_change.checks", packet["engineering"]["instruction"])
+        self.light_intake()
+        self.assertEqual(self.flow.status()["stages"]["intake"], "done")
+        plan = guidance.advance(self.flow)
+        self.assertEqual(plan["action"]["completion"][-3:], ["plan", "--tasks", "<tasks.json>"])
+        self.plan_tasks()
+        self.assertEqual(guidance.advance(self.flow)["stage"], "implement")
+
     def test_retrying_a_manual_failure_cannot_erase_it_by_skip_or_disable(self):
         self.flow.configure_flow({"stages": {"integration": True}}, "Verify the real integration")
         self.light_review()
@@ -179,9 +193,11 @@ class ProfileTests(RepoCase):
         self.assertEqual(result["status"], "waiting_human")
         with self.assertRaises(HarnessError):
             self.flow.enter("deploy")
-        self.flow.approve("release", "fixture", "Approve this local deployment packet")
-        self.flow.enter("deploy")
+        self.flow.approve("release", "fixture", "Approve this local deployment packet",
+                          decision=dict(result["decision_template"], status="approved", actor="fixture", source="msg:1"))
+        execution = self.flow.enter("deploy")["decision_template"]
         receipt = runner.run(self.flow, "adapter", "deploy", authorization="确认部署",
+                             decision=dict(execution, status="approved", actor="fixture", source="msg:2"),
                              deployment_scope={"target": "fixture", "environment": "local", "version": "v1"})
         self.assertEqual(receipt["status"], "passed", receipt)
         report = self.report("deploy", adapter_run=receipt["id"])
@@ -208,24 +224,23 @@ class ProfileTests(RepoCase):
         self.flow.enter("release")
         checks = {key: {"status": "pass", "evidence": "Fixture readiness"}
                   for key in ("verification", "rollback", "observability", "risks")}
-        for key in (None, "target", "environment", "version"):
+        for key in (None, "target", "environment", "version", "region"):
             incomplete = {"checklist": checks}
             if key:
-                incomplete["deployment"] = dict(target, **{key: " "})
+                incomplete["deployment"] = dict(target, **{key: "us" if key == "region" else " "})
             self.flow.complete("release", str(self.report("release", details=incomplete)), request_approval=True)
-            with self.assertRaisesRegex(HarnessError, "refusal"):
-                self.flow.approve("release", "user", "不批准发布，禁止部署")
             with self.assertRaisesRegex(HarnessError, "reopen release"):
                 self.flow.approve("release", "user", "Approve readiness")
             self.flow.reopen("release", "Specify the release destination and version")
             self.flow.enter("release")
         report = self.report("release", details={"checklist": checks, "deployment": target})
         self.flow.complete("release", str(report), request_approval=True)
+        release = dict(self.flow.status()["decision_template"], status="approved", actor="user", source="msg:1")
         for note in ("不批准发布，禁止部署", "禁止上线", "Do not approve this release", "pending approval"):
-            with self.assertRaises(HarnessError):
-                self.flow.approve("release", "user", note)
-        self.flow.approve("release", "user", "Approve this release packet, do not deploy")
-        self.flow.enter("deploy")
+            with self.assertRaisesRegex(HarnessError, "refusal"):
+                self.flow.approve("release", "user", note, decision=release)
+        self.flow.approve("release", "user", "Approve this release packet, do not deploy", decision=release)
+        execution = dict(self.flow.enter("deploy")["decision_template"], status="approved", actor="user", source="msg:2")
         state = self.flow.load()
         approved = state["stages"]["release"]["approval"]
         self.assertEqual(approved["actor"], "user")
@@ -236,18 +251,25 @@ class ProfileTests(RepoCase):
             runner.run(self.flow, "adapter", "deploy", authorization="Deploy v1 to staging")
         approved["deployment"] = target
         atomic_json(self.flow.path, state)
-        with self.assertRaisesRegex(HarnessError, "deployment-scope"):
-            runner.run(self.flow, "adapter", "deploy", authorization="Deploy v2 to staging only")
+        approved.pop("decision")
+        atomic_json(self.flow.path, state)  # Older approval with scope, but no structured decision.
+        with self.assertRaisesRegex(HarnessError, "reopen release"):
+            runner.run(self.flow, "adapter", "deploy", authorization="Deploy v1 to staging", decision=execution)
+        approved["decision"] = release
+        atomic_json(self.flow.path, state)
+        with self.assertRaisesRegex(HarnessError, "--decision"):
+            runner.run(self.flow, "adapter", "deploy", authorization="部署申请尚未获批", deployment_scope=target)
         for note in ("禁止部署", "Approve this release packet, do not deploy", "批准方案，先不要上线",
                      "批准发布方案", "pending", "等待部署审批", "Awaiting approval to deploy"):
             with self.assertRaises(HarnessError):
-                runner.run(self.flow, "adapter", "deploy", authorization=note, deployment_scope=target)
+                runner.run(self.flow, "adapter", "deploy", authorization=note, deployment_scope=target, decision=execution)
 
         from harness.cli import execute, parser
 
         def deploy(note, scope):
             return execute(parser().parse_args(["--repo", str(self.root), "--task", self.flow.task,
-                           "run-adapter", "deploy", "--authorization", note, "--deployment-scope", scope]))
+                           "run-adapter", "deploy", "--authorization", note, "--deployment-scope", scope,
+                           "--decision", json.dumps(execution)]))
 
         for scope in (dict(target, version="v2"), dict(target, environment="production"),
                       dict(target, target="search"), {"target": "billing"}, dict(target, extra="v2")):
@@ -258,7 +280,7 @@ class ProfileTests(RepoCase):
         self.assertFalse(any(r["stage"] == "deploy" for r in self.flow.load()["runs"]))
         observed.write_text("v2")
         mismatch = runner.run(self.flow, "adapter", "deploy", authorization="Deploy v1 to staging",
-                              deployment_scope=target)
+                              deployment_scope=target, decision=execution)
         self.assertEqual(mismatch["status"], "unresolved")
         self.assertIn("approved target", mismatch["error"])
         runner.reconcile(self.flow, mismatch["id"], "Staging fixture reset after readback mismatch")
@@ -271,6 +293,112 @@ class ProfileTests(RepoCase):
         self.assertEqual(rc["release"]["head"], self.git("rev-parse", "HEAD"))
         self.assertEqual(rc["release"]["approval_digest"], self.flow.load()["stages"]["release"]["approval"]["digest"])
         self.assertEqual(self.flow.complete("deploy", str(self.report("deploy", adapter_run=rc["id"])))["status"], "complete")
+
+    def test_release_decisions_block_unapproved_and_stale_deployments(self):
+        from unittest.mock import patch
+        from harness.cli import execute, parser
+
+        self.adapters()
+        self.flow.configure_flow({"target": "deployed"}, "Exercise local release adapter only")
+        self.light_review()
+        for stage in ("push", "pr", "monitor"):
+            self.finish_adapter(stage)
+
+        def cli(*args):
+            return execute(parser().parse_args(["--repo", str(self.root), "--task", self.flow.task, *args]))
+
+        def submit_release():
+            self.flow.enter("release")
+            checks = {k: {"status": "pass", "evidence": "Fixture readiness"}
+                      for k in ("verification", "rollback", "observability", "risks")}
+            target = {"target": "fixture", "environment": "local", "version": "v1"}
+            path = self.report("release", details={"checklist": checks, "deployment": target})
+            self.flow.complete("release", str(path), request_approval=True)
+            template = cli("status")["decision_template"]
+            self.assertEqual(template, cli("next")["decision_template"])
+            self.assertEqual(template["status"], "pending")
+            self.assertEqual(template["deployment"], target)
+            return dict(template, actor="user", status="approved", source="message:release-1")
+
+        def approve(decision, note="批准发布方案，先不要上线"):
+            return cli("approve", "release", "--actor", "user", "--note", note, "--decision", json.dumps(decision))
+
+        def deploy(decision, note="确认部署"):
+            return cli("run-adapter", "deploy", "--authorization", note, "--decision", json.dumps(decision))
+
+        release = submit_release()
+        with self.assertRaisesRegex(HarnessError, "--decision"):
+            cli("approve", "release", "--actor", "user", "--note", "发布申请尚未获得批准")
+        for note in ("发布申请尚未获得批准", "如果检查通过就批准发布", "撤销发布批准", "Approval is pending"):
+            with self.subTest(note=note), self.assertRaises(HarnessError):
+                approve(release, note)
+        for changed in ({"status": "pending"}, {"status": "rejected"}, {"status": "unknown"},
+                        {"actor": "different"}, {"source": ""}, {"deployment": {"environment": "local"}},
+                        {"expires_at": "2000-01-01T00:00:00Z"}, {"expires_at": "2099-01-01"}):
+            with self.subTest(changed=changed), self.assertRaises(HarnessError):
+                approve(dict(release, **changed))
+        self.assertEqual(cli("status")["status"], "waiting_human")
+        approve(dict(release, expires_at="2099-01-01T00:00:00Z"))
+        first = dict(cli("next")["decision_template"], status="approved", actor="user", source="message:deploy-1")
+        with patch("harness.consent.decision_time", return_value="2099-01-01T00:00:00+00:00"):
+            packet = cli("next")
+            self.assertNotIn("decision_template", packet)
+            self.assertEqual(packet["action"]["kind"], "repair_evidence")
+            self.assertIn("expired", packet["action"]["problems"][0]["reason"])
+        with patch.object(runner, "decision_time", return_value="2099-01-01T00:00:00+00:00"):
+            with self.assertRaisesRegex(HarnessError, "expired.*reopen release"):
+                deploy(first)
+
+        self.flow.reopen("release", "Readiness expired before execution")
+        renewed = submit_release()
+        with self.assertRaisesRegex(HarnessError, "binding"):
+            approve(release)
+        approve(dict(renewed, source="message:release-2", expires_at="2099-01-01T00:00:00Z"), "同意")
+        next_deploy = dict(cli("next")["decision_template"], status="approved", actor="user", source="message:deploy-2")
+        with self.assertRaisesRegex(HarnessError, "binding"):
+            deploy(first)
+        self.flow.reopen("deploy", "Deployment consent withdrawn ahead of execution")
+        current = dict(cli("next")["decision_template"], status="approved", actor="user", source="message:deploy-3")
+        with self.assertRaisesRegex(HarnessError, "binding"):
+            deploy(next_deploy)
+        for note in ("部署申请尚未获批", "检查通过后部署", "已撤销部署授权", "仅批准发布方案",
+                     "请勿部署", "别部署", "只允许查看部署状态", "等测试完成再部署",
+                     "Deploy if approved", "Deployment permission revoked", "Deploy v2 to local"):
+            with self.subTest(note=note), self.assertRaises(HarnessError):
+                deploy(current, note)
+        for changed in ({"status": "pending"}, {"status": "rejected"}, {"status": None},
+                        {"action": "release"}, {"source": "unknown"}, {"actor": " "}, {"revoked": True},
+                        {"expires_at": "2000-01-01T00:00:00Z"}, {"expires_at": "later"},
+                        {"deployment": dict(current["deployment"], environment="production")}):
+            with self.subTest(changed=changed), self.assertRaises(HarnessError):
+                deploy(dict(current, **changed))
+        with self.assertRaisesRegex(HarnessError, "Duplicate"):
+            cli("run-adapter", "deploy", "--authorization", "确认部署",
+                "--decision", '{"status":"pending","status":"approved"}')
+        self.assertFalse(any(r["stage"] == "deploy" for r in self.flow.load()["runs"]))
+        stamps = ["2098-01-01T00:00:00.010000+00:00", "2098-01-01T00:00:00.900000+00:00",
+                  "2098-01-01T00:00:00.910000+00:00"]
+        with patch.object(runner, "decision_time", side_effect=stamps), patch.object(runner.executors, "execute") as run:
+            expired = deploy(dict(current, expires_at="2098-01-01T00:00:00.100Z"))
+            run.assert_not_called()
+            self.assertEqual((expired["status"], expired["outcome"]), ("failed", "denied"))
+            self.assertIn("expired", expired["error"])
+            self.assertEqual(expired["dispatch_checked_at"], stamps[1])
+        execution = dict(current, expires_at="2099-01-01T00:00:00Z")
+        receipt = deploy(execution, "Deploy fixture v1 to local")
+        self.assertEqual(receipt["status"], "passed", receipt)
+        self.assertEqual(receipt["decision"], execution)
+        with self.assertRaisesRegex(HarnessError, "already passed"):
+            deploy(execution)
+        self.assertEqual([r["status"] for r in self.flow.load()["runs"] if r["stage"] == "deploy"],
+                         ["failed", "passed"])
+        self.assertEqual(receipt["deployment_scope"], current["deployment"])
+        with patch("harness.consent.decision_time", return_value="2100-01-01T00:00:00+00:00"):
+            packet = cli("next")
+            self.assertNotIn("decision_template", packet)
+            self.assertEqual(packet["action"]["kind"], "execute_skill")
+            result = self.report("deploy", adapter_run=receipt["id"])
+            self.assertEqual(self.flow.complete("deploy", str(result))["status"], "complete")
 
     def test_remote_integration_position_is_respected_and_reopen_uses_task_order(self):
         self.adapters()

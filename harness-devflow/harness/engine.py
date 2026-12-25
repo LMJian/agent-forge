@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import copy
 import os
-import re
 from pathlib import Path
 import uuid
 
 from . import git as vcs
+from .consent import decision_template, release_decision
 from .model import (ADAPTER_STAGES, CODE_BOUND, GATES, OPTIONAL, STAGES, TERMINAL,
                     HarnessError, default_config, digest, identifier, module_waves,
                     nonempty, now, require, strings, validate_config, resolve_workflow, execution_hash,
@@ -90,29 +90,10 @@ def approval_digest(state, stage, evidence):
 def release_target(report):
     deployment = report["details"].get("deployment")
     fields = ("target", "environment", "version")
-    require(isinstance(deployment, dict) and
-            all(isinstance(deployment.get(key), str) and deployment[key].strip() for key in fields),
-            "Missing release.details.deployment scope; reopen release and specify target, environment and version")
-    return {key: deployment[key] for key in fields}
-
-
-def release_decision(note, *, execute=False):
-    """Guard against obvious contradictions. Actual consent comes from the host."""
-    text = nonempty(note, "deployment authorization" if execute else "release decision").strip().casefold()
-    # A release packet may be approved while execution is still explicitly forbidden.
-    refusal = (r"不批准|不同意|拒绝|不授权|暂缓|未批准|不允许|不确认|[？?]|"
-               r"待(?:部署|发布|上线)?(?:审批|批准|确认|授权)|\b(?:awaiting|waiting for) (?:\w+ )?approval\b|"
-               r"\b(?:reject|deny|pending|decline|cancel)\b|\b(?:not|never|don't)\s+(?:approve|authorize|allow|release)")
-    if execute:
-        refusal += (r"|(?:禁止|不要|不能|不得|不许|不准|勿|别|不)[^，。；,;]*(?:部署|发布|上线|执行)"
-                    r"|\b(?:not|never|don't|no)\b[^,.;]*\b(?:deploy\w*|execute|publish|run|ship|roll out)\b")
-        text = re.sub(r"(?:发布|部署|上线)(?:方案|计划|材料|清单)", "", text)
-    else:
-        refusal += r"|(?:禁止|不要|不得|不能|不|勿|别)发布"
-    require(not re.search(refusal, text), "A refusal or pending decision cannot authorize release or deployment")
-    intent = (r"部署|执行|上线|发布|\b(?:deploy|execute|publish|run|ship|roll out)\b" if execute else
-              r"批准|同意|确认|授权|可以|\b(?:approve[ds]?|accept|authorize|yes|ok|go ahead)\b")
-    require(re.search(intent, text), "Record affirmative deployment execution or release readiness permission")
+    require(isinstance(deployment, dict) and set(deployment) == set(fields) and
+            all(isinstance(deployment[key], str) and deployment[key].strip() for key in fields),
+            "Invalid release.details.deployment scope; reopen release and specify exactly target, environment and version")
+    return deployment
 
 
 def blank_stage() -> dict:
@@ -256,8 +237,24 @@ class Workflow:
                 problems.append({"stage": "configuration", "reason": "Configuration changed; run sync-config with a reason"})
         except HarnessError as error:
             problems.append({"stage": "configuration", "reason": str(error)})
+        decision = {}
+        if (not problems and not state["aborted"] and stage in {"release", "deploy"} and
+                state["stages"]["release"]["status"] in {"waiting_human", "done"}):
+            try:
+                if stage == "release":
+                    target = release_target(self.report_for(state, "release"))
+                    decision["decision_template"] = decision_template(state, stage, target)
+                else:
+                    # Reconcile or submit an existing execution before asking to deploy again.
+                    latest = next((r for r in reversed(state["runs"]) if r["stage"] == "deploy" and
+                                   r["epoch"] == state["stages"]["deploy"]["epoch"] and r["kind"] == "adapter"), None)
+                    if not latest or latest["status"] not in {"running", "unresolved", "passed"}:
+                        target = self.approved_release(state, at=None)["deployment"]
+                        decision["decision_template"] = decision_template(state, stage, target)
+            except HarnessError as error:
+                problems.append({"stage": "release", "reason": str(error)})
         from .quality import enabled, progress
-        return {"test_progress": progress(self, state, code=code) if enabled(state) else None,
+        return {**decision, "test_progress": progress(self, state, code=code) if enabled(state) else None,
                 **({"monitor": state["monitor"]} if state.get("monitor") else {}),
                 "task": self.task, "branch": state["branch"], "revision": state["revision"],
                 "workflow": state["workflow"],
@@ -343,17 +340,22 @@ class Workflow:
             found.add(receipt["name"])
         require(set(names) <= found, f"Missing required checks: {sorted(set(names) - found)}")
 
-    def approved_release(self, state):
+    def approved_release(self, state, *, at):
         release = state["stages"]["release"]
         require(release["status"] == "done", "Release approval is required")
-        approved = release["approval"]
-        release_decision(approved["note"])
+        approved = release.get("approval", {})
         target = release_target(self.report_for(state, "release"))
-        require(approved.get("deployment") == target and
+        require(approved.get("decision") and approved.get("deployment") == target and
                 approved["digest"] == approval_digest(state, "release", release["evidence"]) and
                 release["head"] == vcs.head(self.root),
                 "Release scope changed or not pinned; reopen release before deployment")
-        return {"head": release["head"], "approval_digest": approved["digest"], "deployment": target}
+        try:
+            release_decision(approved["note"], decision=approved["decision"], actor=approved["actor"],
+                             expected=decision_template(state, "release", target), at=at)
+        except HarnessError as error:
+            raise HarnessError(f"{error}; reopen release before deployment") from error
+        return {"head": release["head"], "approval_digest": approved["digest"], "deployment": target,
+                "decision_digest": digest(approved)}
 
     def adapter_receipt(self, state: dict, report: dict, stage: str) -> dict:
         run_id = report.get("adapter_run")
@@ -370,8 +372,13 @@ class Workflow:
         verify_snapshots(self.root, receipt["evidence"])
         response = receipt["response"]
         if stage == "deploy":
-            require(receipt.get("release") == self.approved_release(state),
+            # An authorization window bounds the start of the write, not later observation.
+            checked_at = receipt.get("dispatch_checked_at", receipt["started_at"])
+            release = self.approved_release(state, at=checked_at)
+            require(receipt.get("release") == release and receipt.get("deployment_scope") == release["deployment"],
                     "Deployment receipt does not match the approved release; reconcile the actual destination")
+            release_decision(receipt.get("authorization"), decision=receipt.get("decision"), execute=True,
+                             expected=decision_template(state, "deploy", release["deployment"]), at=checked_at)
         if stage == "monitor":
             require(response.get("state") == "merged", "PR is not merged; keep monitoring or handle closure")
         return receipt
@@ -571,7 +578,8 @@ class Workflow:
             self.save(state, "request_approval" if request_approval else "complete", stage=stage)
             return self.summary(state)
 
-    def approve(self, stage: str, actor: str, note: str) -> dict:
+    def approve(self, stage: str, actor: str, note: str, *, decision: dict | None = None) -> dict:
+        require(stage == "release" or decision is None, "--decision applies only to release approval")
         nonempty(actor, "actor")
         nonempty(note, "note (record the user's actual approval)")
         if stage == "design_approval":
@@ -584,18 +592,21 @@ class Workflow:
             item = state["stages"][stage]
             require(item["status"] == "waiting_human", "Submit concrete evidence before approval")
             if stage == "release":
-                release_decision(note)
                 require(item["approval_digest"] == approval_digest(state, stage, item["evidence"]),
                         "Release inputs changed; reopen release before approval")
             verify_snapshots(self.root, item["evidence"])
             report, _ = self.validate_report(state, stage, item["report"])
             if stage in CODE_BOUND:
                 require(item["fingerprint"] == vcs.fingerprint(self.root), "Code changed while awaiting approval")
+            if stage == "release":
+                target = release_target(report)
+                release_decision(note, decision=decision, actor=actor,
+                                 expected=decision_template(state, stage, target))
             item.update(status="done", ended_at=now(),
                         approval={"actor": actor, "note": note, "at": now(),
                                   "digest": item["approval_digest"]})
             if stage == "release":
-                item["approval"]["deployment"] = release_target(report)
+                item["approval"].update(deployment=target, decision=decision)
             if stage == "knowledge" and self.report_for(state, stage)["details"]["outcome"] == "draft":
                 from .knowledge import archive
                 item["knowledge_archive"] = archive(self, item, self.report_for(state, stage))

@@ -47,6 +47,20 @@ class ExistingChangesTests(RepoCase):
     def finish_review(self):
         return self.cli("submit", "--result", str(self.body("review")))
 
+    def test_reusable_check_ignores_only_unavailable_call_metadata(self):
+        self.write("tests/test_env.py", "import os, unittest\nclass Env(unittest.TestCase):\n"
+                   "    def test_visible(self):\n"
+                   "        self.assertNotIn('CODEX_TOOL_CALL_ID', os.environ)\n"
+                   "        self.assertEqual(os.environ['FIXTURE_MODE'], 'test')\n")
+        self.start_review()
+        with patch.dict(os.environ, CODEX_TOOL_CALL_ID="first", FIXTURE_MODE="test"):
+            receipt = self.check()
+            self.assertEqual(receipt["status"], "passed")
+        with patch.dict(os.environ, CODEX_TOOL_CALL_ID="second", FIXTURE_MODE="test"):
+            self.assertEqual(self.finish_review()["status"], "complete")
+        with patch.dict(os.environ, CODEX_TOOL_CALL_ID="second", FIXTURE_MODE="different"):
+            self.assertEqual(self.cli("status")["status"], "stale")
+
     def test_existing_dirty_diff_starts_directly_at_review_without_fake_history(self):
         self.write("note.txt", "An existing uncommitted change\n")
         result = self.start_review()

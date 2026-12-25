@@ -1,0 +1,66 @@
+{
+  "intake": [
+    "test_codex_flow.CodexFlowTests.test_critical_unproven_algorithm_cannot_reach_implementation",
+    "test_codex_flow.CodexFlowTests.test_critical_failure_runs_before_broad_regression_and_stops_batch",
+    "test_codex_flow.CodexFlowTests.test_build_check_cannot_masquerade_as_runtime",
+    "test_codex_flow.CodexFlowTests.test_approval_uses_single_packet_and_stops_before_plan",
+    "test_codex_flow.CodexFlowTests.test_material_change_discovered_during_build_stops_at_existing_gate",
+    "test_codex_flow.CodexFlowTests.test_missing_terminal_side_effect_scenario_blocks_intake"
+  ],
+  "design": [
+    "test_design_decisions.DecisionTests.test_clean_checkout_cannot_request_approval_for_unbound_proposal",
+    "test_design_decisions.DecisionTests.test_compact_approval_binds_exact_proposal",
+    "test_design_decisions.DecisionTests.test_declared_policy_preserves_url_and_yaml_indentation",
+    "test_design_decisions.DecisionTests.test_proposal_paths_match_git_and_reject_conflicting_aliases",
+    "test_design_decisions.DecisionTests.test_replacement_cannot_reinstate_old_decision_or_drop_other_contract",
+    "test_design_decisions.DecisionTests.test_review_only_cannot_approve_a_prospective_scan",
+    "test_adapters.AdapterTests.test_generated_interfaces_are_submitted_before_a_separate_commit"
+  ],
+  "implementation": [
+    "test_codex_flow.CodexFlowTests.test_changed_scope_does_not_inherit_previous_design_approval",
+    "test_codex_flow.CodexFlowTests.test_checkpoint_and_module_recheck_declared_ignored_inputs",
+    "test_codex_flow.CodexFlowTests.test_module_completion_rejects_a_pass_superseded_by_a_real_failure",
+    "test_codex_flow.CodexFlowTests.test_public_cli_finishes_with_one_execution_across_three_stages",
+    "test_host_execution.PortableExecutionTests.test_assistance_cannot_be_weakened_after_plan",
+    "test_host_execution.PortableExecutionTests.test_failed_or_stale_checks_cannot_satisfy_guided_checkpoint",
+    "test_host_execution.PortableExecutionTests.test_guided_packet_exposes_only_next_task_and_enforces_order",
+    "test_codex_flow.CodexFlowTests.test_short_packet_requires_real_decisions_and_reuses_accepted_task_ids"
+  ],
+  "review": [
+    "test_review_evidence.ReviewEvidenceTests.test_bad_batch_implementation_fails_the_counterexample_while_happy_tests_pass",
+    "test_review_evidence.ReviewEvidenceTests.test_behavioral_cases_require_more_than_a_green_static_or_build_receipt",
+    "test_review_evidence.ReviewEvidenceTests.test_swallowed_query_error_fails_the_real_counterexample",
+    "test_review_evidence.ReviewEvidenceTests.test_wrong_old_oracles_cannot_pass_even_with_green_checks",
+    "test_review_scope.ScopeTests.test_full_review_rejects_branch_only_history_even_after_a_green_run",
+    "test_review_scope.ScopeTests.test_platform_status_cannot_be_promoted_by_local_success"
+  ],
+  "acceptance": [
+    "test_codex_flow.CodexFlowTests.test_failed_integration_cannot_be_skipped",
+    "test_codex_flow.CodexFlowTests.test_post_delivery_failure_invalidates_green_completion",
+    "test_codex_flow.CodexFlowTests.test_preview_is_required_after_push_and_after_reopen",
+    "test_codex_flow.CodexFlowTests.test_replacing_runtime_preview_with_build_reopens_intake",
+    "test_groups.RepositoryGroupTests.test_dependency_mismatch_and_tampered_log_do_not_verify",
+    "test_groups.RepositoryGroupTests.test_reopened_integration_supersedes_prior_epoch_but_still_checks_current_logs"
+  ],
+  "delivery": [
+    "test_adapters.AdapterTests.test_external_command_requires_authorization_before_it_can_execute",
+    "test_adapters.AdapterTests.test_external_write_without_trustworthy_receipt_requires_reconciliation",
+    "test_adapters.AdapterTests.test_later_adapter_failure_or_pending_supersedes_explicit_and_auto_selection",
+    "test_adapters.GitHubContractTests.test_created_pr_with_failed_readback_requires_reconciliation",
+    "test_adapters.GitHubContractTests.test_monitor_requires_the_recorded_base_source_and_revision",
+    "test_git_push.PushDestinationTests.test_all_push_urls_receive_and_verify_the_reviewed_head",
+    "test_profiles.ProfileTests.test_completed_local_pr_merged_and_deployed_endpoints_can_be_extended",
+    "test_profiles.ProfileTests.test_release_binds_target_and_separates_readiness_from_execution",
+    "test_delivery_lab.DeliveryLab.test_lost_reply_and_closed_or_merged_pr_never_duplicate_remote_write",
+    "test_delivery_lab.DeliveryLab.test_monitor_observes_ci_retry_closure_retarget_and_merge",
+    "test_profiles.ProfileTests.test_release_decisions_block_unapproved_and_stale_deployments"
+  ],
+  "recovery": [
+    "test_host_execution.PortableExecutionTests.test_autonomous_batch_preserves_successful_prefix_on_invalid_result",
+    "test_host_execution.PortableExecutionTests.test_completed_bridge_with_timed_out_command_requires_reconciliation",
+    "test_host_execution.PortableExecutionTests.test_handoff_reconstructs_next_task_in_a_fresh_runtime_instance",
+    "test_host_execution.PortableExecutionTests.test_unsupported_state_and_config_are_rejected_without_writes",
+    "test_profiles.ProfileTests.test_monitor_handle_survives_resume_and_cannot_be_overwritten_accidentally",
+    "test_profiles.ProfileTests.test_retrying_a_manual_failure_cannot_erase_it_by_skip_or_disable"
+  ]
+}

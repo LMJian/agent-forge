@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -46,4 +47,8 @@ test('DeepSeek Harness registers every shipped skill and its entry point', () =>
     assert(existsSync(join(directory, 'references/dsh-host.md')), skill.name)
   }
   assert(entry.content.includes('scripts/harness.py'))
+  const version = JSON.parse(readFileSync(join(root, 'dsh/package.json'), 'utf8')).version
+  const script = join(entry.resourceBase.path, 'scripts/harness.py')
+  const actual = execFileSync('python3', ['-B', '-S', script, '--version'], { encoding: 'utf8' })
+  assert.equal(actual.trim(), version, 'DSH must reach the packaged runtime without user dependencies')
 })

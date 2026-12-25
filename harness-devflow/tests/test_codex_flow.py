@@ -7,7 +7,7 @@ import sys
 import time
 from unittest.mock import patch
 
-from harness import guidance, quality, runner, worktrees
+from harness import guidance, quality, review_scope, runner, worktrees
 from harness import git as vcs
 from harness.engine import Workflow
 from harness.model import HarnessError, default_config, resolve_workflow
@@ -124,6 +124,75 @@ class CodexFlowTests(RepoCase):
         atomic_json(body, template)
         self.assertEqual(self.cli("submit", "--result", str(body))["current_stage"], "plan")
 
+    def test_short_packet_requires_real_decisions_and_reuses_accepted_task_ids(self):
+        packet = self.cli("next")
+        self.assertEqual(packet["references"], [])
+        template = packet["result_template"]
+        details = template["details"]
+        case = details["scenarios"][0]
+        self.assertEqual((case["check"], case["proof"], case["executor"]), ("unit", "runtime", "command"))
+        self.assertFalse(details["journey"]["steps"][0]["proof"])
+        self.assertFalse(case["oracle"])
+        self.assertIsNone(details["feasibility"]["risks"])
+        self.assertEqual((details["approach"], details["verification"]), ("", ""))
+        self.assertTrue(all(not item["reason"] and not item["checks"] for item in details["engineering"].values()))
+        target = self.flow.directory / "artifacts/short.json"
+        atomic_json(target, template)
+        self.assertEqual(self.cli("submit", "--result", str(target), "--next", expected=2)["status"], "blocked")
+        self.assertEqual(self.flow.load()["stages"]["intake"]["status"], "running")
+
+        # Author only the actual decisions. Linked criterion, module, task and step IDs come from next.
+        template.update(summary="Verify the exported value", artifacts=[str(self.artifact)])
+        details.update(engineering=engineering_assessment(), feasibility=self.details["feasibility"],
+                       approach=self.details["approach"], verification=self.details["verification"])
+        details["tasks"]["core"][0].update(summary="Implement value", verification="Assert that value returns 2")
+        details["journey"].update(entry="Call value()", terminal_outcome="Caller receives 2")
+        details["journey"]["steps"][0].update(proof="runtime", outcome="Return 2 to caller")
+        case.update(environment="Local Python", procedure="Call exported value", expected="2",
+                    oracle="Value from the independent contract")
+        atomic_json(target, template)
+        with patch.object(guidance, "work_packet", wraps=guidance.work_packet) as build, \
+                patch.object(Workflow, "enter", autospec=True, side_effect=Workflow.enter) as enter:
+            packet = self.cli("submit", "--result", str(target), "--next")
+            self.assertEqual(build.call_count, 1)
+            self.assertEqual([call.args[1] for call in enter.call_args_list], ["plan", "implement"])
+        self.assertEqual(packet["action"]["kind"], "prepare_module")
+        self.assertEqual(packet["tasks"], details["tasks"]["core"])
+        self.assertEqual([ref["stage"] for ref in packet["inputs"]], ["intake"])
+        self.assertEqual([ref["stage"] for ref in self.cli("context", "--all")["inputs"]], ["intake", "plan"])
+        self.assertNotIn("check_commands", packet)
+
+    def test_template_does_not_guess_product_checks_or_runtime_requirements(self):
+        state = self.flow.load()
+        config = state["config"]
+        for proof in ("build", "artifact", "runtime"):
+            config["checks"]["unit"]["proof"] = proof
+            details = guidance.intake_template(state)["details"]
+            self.assertFalse(details["journey"]["steps"][0]["proof"])
+            case = details["scenarios"][0]
+            self.assertEqual(case.get("check"), None if proof == "build" else "unit")
+        config["checks"]["other"] = {"proof": "artifact"}
+        config["stage_checks"]["review"].append("other")
+        self.assertNotIn("check", guidance.intake_template(state)["details"]["scenarios"][0])
+        config["stage_checks"].update(review=["unit"], integration=["other"])
+        state["workflow"].update(integration_position="after_push", target="pushed")
+        self.assertNotIn("check", guidance.intake_template(state)["details"]["scenarios"][0])
+
+    def test_submit_next_stops_for_design_consent_and_surfaces_the_actual_contract(self):
+        self.flow.configure_flow({"stages": {"design_approval": True}}, "Approval required")
+        packet = self.cli("submit", "--result", str(self.body("intake", details=self.details)), "--next")
+        self.assertEqual((packet["status"], packet["action"]["kind"]), ("waiting_human", "approval"))
+        self.assertEqual([Path(ref).name for ref in packet["references"]], ["design-changes.md"])
+        self.assertTrue(all(Path(ref).is_file() for ref in packet["references"]))
+        self.assertFalse(self.flow.load()["modules"])
+
+    def test_failed_followup_after_submit_next_is_not_a_failed_submission(self):
+        with patch.object(guidance, "advance", side_effect=HarnessError("Follow-up unavailable")):
+            error = self.cli("submit", "--result", str(self.body("intake", details=self.details)), "--next", expected=2)
+        self.assertIn("Submission recorded", error["error"])
+        self.assertEqual(self.flow.load()["stages"]["intake"]["status"], "done")
+        self.assertEqual(self.cli("next")["stage"], "implement")
+
     def test_read_only_packets_share_one_worktree_snapshot_per_request(self):
         self.implement()
         for stage in ("review", "integration"):
@@ -151,6 +220,7 @@ class CodexFlowTests(RepoCase):
         packet = self.cli("next")
         self.assertNotIn("checkpoint", packet["action"]["instruction"])
         self.assertEqual(packet["verification_command"][-3:], ["verify", "--module", "core"])
+        self.assertEqual(packet["diagnostics"]["next_command"], packet["verification_command"])
 
     def configure_preview(self):
         import json
@@ -299,7 +369,9 @@ class CodexFlowTests(RepoCase):
         self.assertFalse(self.flow.load().get("case_results"))
 
     def test_public_cli_finishes_with_one_execution_across_three_stages(self):
-        first = self.implement()
+        with patch.object(review_scope, "inventory", wraps=review_scope.inventory) as scan:
+            first = self.implement()
+            self.assertEqual(scan.call_count, 1)
         review = self.cli("verify")
         self.assertEqual((review["executed"], review["reused"]), (0, 1))
         self.assertEqual(review["checks"][0]["reused_from"], first["id"])

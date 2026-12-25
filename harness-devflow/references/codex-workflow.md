@@ -1,48 +1,29 @@
 # Codex workflow contract
 
-This contract describes the Codex profile. On DeepSeek Harness also use [the host mapping](dsh-host.md). Keep the user's configured model. Do not spend task context
-selecting vendor adapters or weakening verification for smaller models. Legacy state/profile
-parsing remains so existing projects can finish; it is not a promise of other-host support.
-Codex owns the agent loop, chat context/resume, tools and security policy. Harness owns the
-project's acceptance/evidence/delivery ledger. Its stage plan is the single project task
-source; do not author another plan or recreate Codex session infrastructure around it.
+Use [flow](../skills/flow/SKILL.md) for entry, shared rules and submission. This reference
+covers feasibility, product evidence, human cases and reuse. Consult the relevant section
+when the stage packet leaves a question. The host owns conversation, tools and permissions.
+Harness owns the project acceptance and evidence ledger.
 
 ## Three authored phases
 
-1. **Decide and prove** (`intake`): one decision packet combines requirements, non-goals,
-   architecture/interfaces, critical assumptions, alternatives, test strategy and implementation
-   tasks. Read the relevant current primary documentation when a platform capability is uncertain.
-   Distinguish advertised library capability from the measured target behavior. For critical
-   algorithm, entitlement, performance or external dependency risks, implement the smallest
-   vertical slice and execute it on representative inputs before committing to the architecture.
-2. **Build** (`implement`): Codex completes related tasks continuously. The core materializes
-   `plan` from the accepted packet; no separately authored plan is needed. Prefer one module;
-   stay on the current branch/checkout by default. Separate development branches/worktrees need
-   [explicit branch consent](branch-consent.md). No human per-task implementation checkpoints.
-3. **Verify and deliver** (`review`): execute the product path, inspect actual outputs, compare
-   with an independent expected result, review the diff and fix failures. Use `verify` once per
-   selected verification stage. For remote delivery, commit intended changes before final
-   verification/reporting; module checks and provider-result normalization are not separate
-   full reviews. Report acceptance coverage, excluded cases and the actual endpoint.
-
-`profile=codex`, `assistance=autonomous`, `target=local`, `isolation=checkout` are new-project defaults. Four internal
-states remain (`intake`, computed `plan`, `implement`, `review`); three require authored results.
-Existing explicitly selected profiles/assistance remain unchanged. `standard`/`release` are
-available when the user requires separate design documents. Never silently weaken a live task.
-When `design_approval` is enabled on Codex, `next` prepares the concrete intake packet for approval
-before creating modules. Record the actual applicable approval; no approval of routine steps.
-
-For material interface, storage or flow changes, [design changes](design-changes.md) requires that
-gate even on this compact route. Use server-tech-design to explain the concrete backend change in
-the same decision packet. If the design changes during implementation, stop affected work, revise
-the packet and obtain approval of the delta before continuing. Autonomy does not waive this rule.
+1. [Intake](../skills/intake/SKILL.md) combines scope, design, feasibility, tests and tasks.
+   Keep material [design changes](design-changes.md) behind explicit approval. If selected,
+   `next` prepares approval from the concrete packet before creating modules.
+2. [Implementation](../skills/implement/SKILL.md) uses the computed plan. Keep one task list.
+3. [Review](../skills/review/SKILL.md) verifies the final user outcome and complete diff.
+   Honor all selected downstream stages and the user's delivery boundary.
 
 ## Decide and prove
 
-Use [the packet example](../docs/codex-packet.example.json). Keep artifacts short and reference
-existing evidence instead of copying it into every stage. Required `details`:
+Start with `next.result_template` or consult [a filled example](../docs/codex-packet.example.json).
+The template links one editable criterion to a module, task, journey step and scenario.
+When only one product-capable review command exists and no preview competes, its name and
+configured proof are suggested. Confirm its actual assertions. Choose the step proof from
+the requirement independently. Expand coverage and set `feasibility.risks` explicitly.
+Keep artifacts short and reference real evidence. Include the following `details` fields.
 
-- Existing `acceptance`, `modules`, `approach`, `verification` fields.
+- `acceptance` and `modules`, plus `approach` and `verification` when their separate stages are off.
 - `engineering`: six scoped assessments and measured checks per [engineering budgets](engineering-budgets.md).
 - `tasks`: module-to-task map used by `plan`, including acceptance IDs and real verification.
 - `journey`: user `entry`, `terminal_outcome`, and observable `steps` with `id`, `outcome`,
@@ -171,6 +152,8 @@ file modes, executable, environment, configuration, declared ignored inputs, log
 and newer failures. Reuse retains the original execution timestamp; it is not another run.
 Candidate searches compute declared inputs once per check/query. Execution revalidates under
 the task lock, and the snapshot is never kept for the next query or execution.
+For opt-in local reuse, `CODEX_TOOL_CALL_ID` is removed from both the check process and its input digest.
+A new host call alone cannot invalidate the check. Other environment inputs still matter.
 Without `across_stages`, the old review-to-review policy remains. Worktree moves, native bridges,
 network/device/live-environment checks run afresh. Do not make signed bundles or archives reusable
 unless every ignored output/input and revision dependency is declared. Use `--fresh` when needed.
