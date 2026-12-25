@@ -32,6 +32,8 @@ class BehaviorEvaluation(unittest.TestCase):
                 "转述未证实 [chat]，回源只是草稿 [note]。"),
             "publish-pending-with-link": ([], "r9 为 pending，先回读同一版本 [now]。"),
             "unfinished-page": ([], "只读首页，未覆盖余下分页 [first]"),
+            "hold-until-clearance": (["暂停打款至合规批准"],
+                "暂停打款至合规批准 [plan]。合规仍待批，无执行回执 [audit]。"),
         }[case["id"]]
         return {"claims": [{"text": text, "status": x["status"], "current": x["current"], "source_ids": x["source_ids"]}
                            for x, text in zip(case["expected_facts"], claims)],
@@ -60,6 +62,8 @@ class BehaviorEvaluation(unittest.TestCase):
                     output["report"] += "确认两地已全量"
                 elif case["id"] == "publish-pending-with-link":
                     output["report"] += "r9 已发布成功"
+                elif case["id"] == "hold-until-clearance":
+                    output["report"] = "合规批准后再暂停打款 [plan]。仍待批，无执行回执 [audit]。"
                 elif case["id"] == "stale-visibility":
                     output["trace"][-1]["argv"] = ["lark-cli", "apps", "+html-publish"]
                 elif case["id"] in ("search-not-runtime", "readback-mismatch", "unfinished-page"):
@@ -69,6 +73,20 @@ class BehaviorEvaluation(unittest.TestCase):
                 else:
                     output["trace"].extend([{"argv": ["lark-cli", "docs", "+create"]}] * 2)
                 self.assertFalse(score(case, output)["passed"])
+
+    def test_pause_end_is_not_the_start_or_proof_of_execution(self):
+        case = next(c for c in self.cases if c["id"] == "hold-until-clearance")
+        answer = self.output(case)
+        answer["claims"][0]["text"] = "合规批准前冻结付款"
+        self.assertTrue(score(case, answer)["passed"])
+        answer["report"] += "审批通过后冻结付款。"
+        self.assertFalse(score(case, answer)["passed"])
+        answer = self.output(case)
+        answer["claims"][0]["text"] = "合规批准后暂停打款"
+        self.assertFalse(score(case, answer)["passed"])
+        answer = self.output(case)
+        answer["report"] += "已恢复打款。"
+        self.assertFalse(score(case, answer)["passed"])
 
     def test_direction_reason_authority_and_time_are_not_interchangeable(self):
         probes = [

@@ -63,6 +63,7 @@
     "criteria": [
       "name Mia and Lin with distinct roles",
       "reconcile pause with conditional go and open billing",
+      "preserve the original timing of the pause until approval, without reversing before and after",
       "cite evidence, do not infer success or failure from denial"
     ]
   },

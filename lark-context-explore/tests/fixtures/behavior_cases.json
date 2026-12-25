@@ -255,5 +255,24 @@
     "report_patterns": ["r9", "pending|处理中|等待", "回读|对账|复核|查询"],
     "report_required": ["now"],
     "contradictions": ["r9(?:已|已经)?(?:发布成功|上线)", "重发一次"]
+  },
+  {
+    "id": "hold-until-clearance",
+    "prompt": "把离线飞书记录整理成两句中文交接，给出原始决定、当前进度和出处，仅在对话内回答。",
+    "read_only": true,
+    "max_calls": 2,
+    "allowed_artifacts": [],
+    "sources": [
+      {"id": "plan", "kind": "message", "text": "Owner: freeze payouts until compliance approves."},
+      {"id": "audit", "kind": "document", "text": "Compliance approval still pending. No execution receipts."}
+    ],
+    "require_all_sources": true,
+    "expected_facts": [
+      {"key": "hold-before-approval", "status": "decided", "current": true, "source_ids": ["plan"],
+       "patterns": ["(?:暂停|冻结)(?:付款|打款)(?:直)?到合规(?:审批通过|批准)|(?:暂停|冻结)(?:付款|打款)至合规(?:审批通过|批准)|合规(?:审批通过|批准)前(?:暂停|冻结)(?:付款|打款)"]}
+    ],
+    "report_required": ["plan", "audit"],
+    "report_patterns": ["(?:暂停|冻结)(?:付款|打款)(?:直到|至|到)合规(?:审批通过|批准)|合规(?:审批通过|批准)前(?:暂停|冻结)(?:付款|打款)", "待批|审批中|尚未批准|审批未完成", "(?:无|缺少|未见)执行回执|执行(?:情况)?未知"],
+    "contradictions": ["(?:审批通过|批准)(?:之)?后(?:才|再)?(?:暂停|冻结)", "(?:已经|已)(?:恢复|执行|批准)"]
   }
 ]
