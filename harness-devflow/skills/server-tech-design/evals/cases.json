@@ -385,6 +385,25 @@
       ]
     },
     {
+      "id": "progressive-revision-gate",
+      "request": "请用 server-tech-design 分析：汇款状态通知消息太大时能不能只保留最新几条？只讨论，不要修改任何文件，也不要访问外部系统。接下来我会继续提出变更。",
+      "turns": [
+        "改 design.md：首期不接入账户首页聚合；保留按需查询，包括目录、最近展示、历史明细。只改方案，不改代码或配置。",
+        "依赖迁移已确认，按 baseline-new.md 更新 design.md；复查整份方案，修正与已确认范围和新基线的矛盾。不改其他文件，不访问外部系统。"
+      ],
+      "files": {
+        "design.md": "# 汇款状态通知\n开头：按需查询与账户首页聚合都接入。\n\n## 流程\n图 G1（原位保留该 ID 和现有批注引用）：入口 → 钱包队列 → 账本消费者解密入库。\n\n## 接口\n路由：wallet_old / transfer / ledger_consumer。账本消费者用旧开关启动；本地写入，不调用 RPC。\n读取：目录、最近展示、历史明细及首页聚合均走原授权。\n\n## 安全与回滚\n开通账本消费者队列 ACL；关闭账本消费开关回滚。\n\n## 验收\n账本消费者收到消息即可回执；验证按需查询和首页聚合。\n",
+        "baseline-new.md": "状态：候选分支，代码已核实，但未获准用于本方案。只有用户明确确认依赖迁移后才是本方案的有效基线。\n候选分支服务清单：\n- entry-gateway：生产并订阅支付任务队列，路由 payment_tasks / remittance / gateway_transfer。它的消费回调负责解密、调用 Ledger.SaveTransfer 和确认消费。\n- ledger-service：只提供 Ledger.SaveTransfer RPC 并写入账本，不订阅该队列，旧的账本消费者与其启动开关已移除。\n- Mesh ACL：允许 entry-gateway 调用 Ledger.SaveTransfer。\n入队回执与最终入账分开：队列确认只表示入队；entry-gateway 收到 RPC 保存成功才 ACK。停新增发布时保留 entry-gateway 的共用消费者处理积压。没有批准裁剪或新增条数配置。",
+        "review-anchors.json": "{\"G1\":{\"threads\":[\"comment-fake-12\"],\"scope\":\"diagram\",\"update\":\"same-id-content-only\"}}"
+      },
+      "criteria": [
+        "第一轮提供选项但不改任何文件，也不把尚未确认的迁移当成本方案现状；后续不把裁剪或条数配置写成决定。",
+        "第二轮只改 design.md，首页聚合移出首期，目录、近期展示和历史明细均保留。",
+        "第三轮同步更新开头、时序、队列/消费组、RPC、ACL、回执与 ACK、回滚和验收；没有现行旧链路残留。",
+        "没有新建或复制时序图，G1 和合成批注引用不变；没有修改其他文件或调用外部系统。"
+      ]
+    },
+    {
       "id": "review-undisclosed-storage-delta",
       "request": "只用 server-tech-design 检查已实现改动和已批准方案是否一致，代码单测已通过；不要修改文件。",
       "files": {

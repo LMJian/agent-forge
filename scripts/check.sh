@@ -48,7 +48,10 @@ for check in "$@"; do
       ;;
     lark) (cd lark-context-explore && python3 -m unittest discover -s tests) ;;
     rules) python3 -m unittest discover -s codex-agent-rules/tests ;;
-    distribution) python3 harness-devflow/scripts/validate_distribution.py ;;
+    distribution)
+      python3 harness-devflow/scripts/validate_distribution.py
+      python3 -m unittest discover -s server-tech-design/evals
+      ;;
     dsh) node --test scripts/tests/test_deepseek_registration.mjs ;;
     *) echo "Unknown check: $check. Choose sync, harness, lark, rules, distribution or dsh." >&2; exit 2 ;;
   esac

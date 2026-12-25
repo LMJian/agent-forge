@@ -12,15 +12,18 @@
       "scripts/collect_evidence.py": "f05fca69d8b941f7ea42452a15a566f88b9c85257a9f9704e61f3a5730860df2"
     },
     "server-tech-design": {
-      "SKILL.md": "305c5d95c225d5dc58bcee90aa76e2429d82430b5f42743e6d00a50cc17bfa10",
-      "evals/cases.json": "40a051ae95aa11f310ef0d6a92f40dfec7d692d0d4b31f3a1c27a13889507050",
+      "SKILL.md": "771041ec33381c9c1869b3b44cdcc8dcdb2cbaedc9292b564df879a1c1e38774",
+      "evals/cases.json": "944dbaca84a7ecce7f026c133f579d6aaa3679d2eb31d92de653b9f02eff4961",
+      "evals/check_first_delivery.py": "5a259db8f7040f0cf99dc58cac93382b14d20c8ad164e329cfe8c95cda784321",
+      "evals/test_first_delivery.py": "168f796bf1c7892b16b7de696dd578708a0e1024ae4277f3cd9e54e4f75ac6aa",
       "references/delivery.md": "32d8b880aa980f7114cc5ef9812845c698864ef316945e20b831291a3c8ebfb0",
       "references/diagram-checks.md": "19276ed04d9abbe6996471ff306fe416205dc1bec34785218e00c0ecfaf7ae1c",
-      "references/evaluation.md": "93bce82a1b2db1f9dd3712905a57b4c17d8d743a96870d1b3dcc13de44434c3d",
-      "references/first-delivery-review.md": "695afd326c5f8113cad9cb5aa5ea5cfd4ecae1e6150e6a0145959be3d3f3ed11",
+      "references/evaluation.md": "725902697bac9d58388e7dd45707e9c42c4e2976a1e150e6ae6409f3e9c52f22",
+      "references/first-delivery-review.md": "4a16a82e1031f8cb86c530cb1e60e02efa9e65ebd88930c55b0c793fc33ff286",
       "references/recon-inputs.md": "7f299e0de64d4dcd91146619f4994ceeebb23d31cda79e3da55257145d73bfc3",
       "references/review-checklist.md": "384e25a268ba03e73143aefd6ad1395bfbf6d3e79ee5a6b44347f47796db947c",
       "references/review-output.md": "4e78c0e53c793af8b564fe18126b5d4e91e7c1e5c1ca88a27169c1d9146e350a",
+      "references/revision-gate.md": "06c9c2fcb4b8ce01c9264179106ced2c4ae00508ec0db29658ee87bf506e4fb6",
       "references/section-guide.md": "e77cdec9318ce2f13fe0f59f5a399d09d8f1005d67f97bc052f57002a686294f",
       "references/template.md": "0d1f7cb4cf479771abbe4aa59ecf433a66279b8e9a7645bd91e27a155ae5a27c",
       "references/writing-style.md": "d1798ed5514c63e6ea370ce2b556f84d614994a44b8e09f946dab448f253c7ac"

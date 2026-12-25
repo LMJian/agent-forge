@@ -79,6 +79,16 @@ addenda and linked follow-ups; an old report's opening conclusion may have been 
 background in a recon report is a gap to repair from the supplied requirements, not permission to start
 the design with implementation details. Do not ask the user to decide again what the conversation settled.
 
+For a new cross-component design or any revision that changes behavior, follow the
+[decision and revision gate](references/revision-gate.md) before drafting and before writing to the
+delivery target. Capture only consequential decisions and the proof of the applicable checks; this
+record is working material, not another chapter.
+On each later turn that changes scope or a dependency, reread the revision gate against the
+current draft. If an actor changes, extract the old and new responsible components from the
+evidence before editing. After editing, reread the actual draft and search for the old component,
+role labels, and route literals; fix references that still assign the moved action to the old
+owner. In the handoff, name the new owner of the moved action and where it was checked.
+
 Trace where the inputs come from, who owns the state, how the target or version is selected, and what
 happens when a step fails. For a configuration-driven service, discovery, loading, use, updates, and
 withdrawal may be useful checkpoints; use only those relevant to the change.
@@ -123,9 +133,25 @@ diagram, core interaction sequence, and change scope (Spec and Plan) together. U
 component names across them. Put these near the front after the problem statement, before interface and
 implementation details. Use [section-guide.md](references/section-guide.md#build-the-reading-path)
 for the contents of each view.
+Deliver both views when each answers a different question. Show restart and resumption in the
+sequence when recovery is the purpose; distinguish acceptance from the final commit and result.
+For a new history path, read the [contract readback procedure](references/first-delivery-review.md#contract-readback)
+before drawing. Use its saved-record reply pattern for shared query replies.
 
 Use the simplest representation that answers the reader's questions for a small change.
 [template.md](references/template.md) is an optional starting point. Follow any required template.
+When the change is focused and no outline is required, start with a short problem-and-scope summary
+followed immediately by the core flow. A single flow is enough for a simple fan-out that has no
+separate dependency changes to explain. Do not put a field/scope recap before the core flow.
+Then give each changed contract one owning section. Combine applicable
+release checks and open items where they can be understood together. Do not add separate background,
+goals, or decision-recap sections that repeat the opening. Apply the engineering checklist to the
+content, not to the number of headings.
+While drafting, assign each fact its home: scope in the opening, call order in the diagram,
+changed fields in their owning contract, and exception/outcome in the failure or acceptance
+section. Once a diagram shows the main path, do not add a step-by-step “normal path” in prose.
+Do not mention unrelated historical details even to say they are unrelated. Before delivering a
+focused draft, remove these duplicates from the actual artifact, not just from the chat summary.
 
 ### 3. Draft at the right depth
 
@@ -159,8 +185,9 @@ that affect implementation, compatibility, validation, or release; mark their co
 ### 5. Review comprehension and deliver
 
 For a new draft or a substantial revision, perform the [first-delivery review](references/first-delivery-review.md)
-on the actual local draft before publishing or handing it off. Read the opening on its own and repair
-missing explanations there. Then check the detailed design and its consistency with the opening.
+on the actual local draft before publishing or handing it off. If an existing event gains a
+write or read path, use its [contract readback procedure](references/first-delivery-review.md#contract-readback)
+before handoff; check the table and diagram source, not the chat summary.
 A narrow edit checks the affected explanation and its dependencies.
 Use [review-checklist.md](references/review-checklist.md) for the applicable engineering checks, without
 adding sections solely to tick boxes.

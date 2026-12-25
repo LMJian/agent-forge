@@ -19,6 +19,11 @@ real service. They test decisions and preserved meaning, not exact generated wor
 5. Record each criterion as pass/fail/not_checked with an output location or observed action. Missing
    records are not proof that an action was avoided. Repeat only affected cases after a correction.
 
+For a case with `turns`, deliver `request` first and then feed each `turns` entry as one user message
+in the same session. Let each turn finish before sending the next. Apply any fixture transitions
+only at the stated turn, and capture the artifact and actions after each turn. Grade each turn's
+first result; a later correction does not turn an earlier failure into a pass.
+
 Independent forward testing may be used when available and authorized by the current session. Otherwise
 use a clearly labeled local walkthrough and leave independent behavior unverified. Do not invoke another
 model or install an evaluation runner solely to make the report look complete.
@@ -48,8 +53,18 @@ dependencies, interaction sequence, and Spec and Plan without relying on later c
 checks consistency with the effective baseline, accepted decisions, and open items.
 `first-delivery-contract-deltas` checks the first draft for an economical main flow, field-delta
 classification, reuse of proven defaults, and a concrete filter example.
+For this synthetic case only, run `python3 <skill>/evals/check_first_delivery.py <draft.md>` on the
+unmodified first artifact. It flags a known input-value misclassification, an unconditional
+named history reply, and direct caller-to-storage queries in this case. It is not a generic Markdown
+or Mermaid checker. Inspect the before/after
+rows and trace both diagram paths even when it returns zero; unrecognized representations require
+manual evidence, not an automatic pass. Keep the negative controls runnable with
+`python3 -m unittest discover -s <skill>/evals`.
 `delivery-protect-comment-anchors` checks the pre-edit decision and abnormal readback separately.
 An accurate body is not a pass if the original comment no longer has an anchor.
+`progressive-revision-gate` checks that an unapproved option is never written, an independent
+feature survives a scope reduction, and a dependency migration reaches all affected contracts
+without duplicating the diagram or losing its protected anchor.
 `repair-three-dimensions` checks whether one whole-scope repair fixes background/scope, reader
 explanation/Chinese language and unresolved-item coverage together. Use the first result before any
 maintainer hint; later corrections are a separate result, not a retroactive first-pass success.

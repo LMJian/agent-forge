@@ -23,6 +23,9 @@ Compare the diagrams, Spec, and Plan. Check that the same component owns each ke
 change, the call order follows the dependencies, and the Plan covers the Spec's work. Repair any
 mismatch where the reader first encounters it. Use the smallest representation that answers the
 questions for the current scope.
+Keep the worked example and the evidence for the key checks in working notes, as described in
+[the revision gate](revision-gate.md). Do not label a check complete just because the document
+contains the corresponding section.
 
 In the detailed design, trace the same scenario through its consequential failure paths. Identify
 unresolved decisions and evidence gaps with their consequence, next action, and required milestone.
@@ -40,6 +43,35 @@ Do not hand off until these checks pass where applicable:
 - Each new configuration, state or index fills a demonstrated gap. Existing defaults, proposed
   values and open decisions are distinct. For a filter or classifier, show one hit, one near miss
   and the result when it cannot decide.
+
+## Contract readback
+
+When an existing event gains a new write or read path, derive two small checks from the inputs
+before drafting. Use them to build the contract table and sequence, then reopen those exact parts
+of the saved or proposed artifact and compare against the inputs:
+
+1. **Before → after at each boundary.** For each moved or newly supported value, identify its
+   input boundary and each affected downstream boundary separately. Use one owning table with
+   `boundary / field | before | after | delta` or equivalent columns. A value accepted both before
+   and after has no input delta, even when it triggers new handling. For example, an input
+   `Report.kind` already accepts `updated`; `List.records[].kind` gains `updated`. The first row
+   is reuse or unchanged; only the second row has a new supported value. When the same value
+   appears in another table or example, check that it is not called new at the input there.
+2. **Swap just the write outcome.** Trace the same example record through the diagram twice.
+   In one trace the record is saved; in the other it is filtered out or the write fails. Hold
+   the later read request fixed. Verify that only the first trace can return that record. Put
+   the persistent write inside the eligible branch. For a shared query reply after the branches
+   rejoin, draw `Caller → Read service: existing API`, `Read service → Store: query`, and
+   `Read service → Caller: matching saved records (possibly empty)`. The caller never queries
+   the store directly when the inputs say there is a service API. Describe a new supported `kind` in the
+   field table, not in that last arrow; the caller may receive no records of that kind at all.
+   If the diagram must name a particular record in the reply, show its presence or absence
+   separately. Show skipped actions as notes rather than calls.
+
+Reread the exact field row and the final reply arrow from the actual artifact, not their prose
+captions. Replace an unconditional reply naming the new record or its kind with the shared
+reply pattern. Correct mismatches in place, then read those locations back again.
+Keep this working trace out of the published draft unless it adds information for the reader.
 
 ## Apply the writing rules to the whole requested scope
 
