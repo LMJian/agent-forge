@@ -95,6 +95,11 @@ class Existing(unittest.TestCase):
         case["marker"] = "test_never_executed"
         self.assertIn("executed regression", self.submit(body, warning, 2)["error"])
         case["marker"] = "test_legacy_input"
+        case["observed"] = "changed result"
+        error = self.submit(body, warning, 2)["error"]
+        self.assertIn("compatibility:tests/test_legacy.py/legacy_input", error)
+        self.assertIn("failing baseline", error)
+        case["observed"] = "1"
         self.assertIn("unresolved warning", self.submit(body, expected=2)["error"])
         self.assertEqual(self.submit(body, warning)["status"], "complete")
         self.assertEqual(gates.gate(self.flow)["status"], "pass")

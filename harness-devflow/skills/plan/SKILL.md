@@ -1,6 +1,6 @@
 ---
 name: plan
-description: "Materialize acceptance-mapped tasks for an active Harness plan stage; host tasks come from accepted intake."
+description: "Active Harness plan only. Map accepted criteria to verifiable tasks and dependencies."
 ---
 
 # Implementation planning

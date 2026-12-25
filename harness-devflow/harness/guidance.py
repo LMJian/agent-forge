@@ -21,7 +21,16 @@ def packet(workflow, state: dict, summary: dict | None = None, *, with_context=T
     # A single read under the task lock. Never retain a fingerprint across writes or requests.
     code = code or vcs.fingerprint(workflow.root)
     summary = workflow.summary(state, code=code) if summary is None else summary
-    result = work_packet(workflow, state, summary, with_context=with_context, code=code)
+    stage = current(state)
+    current_runs = ([r for r in state["runs"] if r["stage"] == stage and r["epoch"] == state["stages"][stage]["epoch"]]
+                    if stage else [])
+    latest_runs = {}
+    for run in reversed(current_runs):
+        latest_runs.setdefault((run["kind"], run["name"], run.get("module")), run)
+    failed = [run for run in latest_runs.values() if run["status"] == "failed"
+              and (run["kind"] != "check" or run["name"] in state["config"]["stage_checks"].get(
+                  "review" if run.get("module") else stage, []))]
+    result = work_packet(workflow, state, summary, with_context=with_context, code=code, failed=failed)
     if with_context:
         from .context import references, stage_documents
         result["references"] = stage_documents(state, result)
@@ -29,29 +38,23 @@ def packet(workflow, state: dict, summary: dict | None = None, *, with_context=T
             result["inputs"] = references(workflow, state, module=result.get("module"))
     if state.get("monitor"):
         result["monitor"] = state["monitor"]
-    stage, action = result["stage"], result["action"]
+    action = result["action"]
     stale = {issue["stage"] for issue in summary["stale"]}
     blockers = list(summary["stale"])
     if action["kind"] in {"approval", "diagnose"}:
         blocked_stage = action.get("stage") or stage
-        reason = state["stages"][blocked_stage].get("reason") or ("Approval is pending" if action["kind"] == "approval"
-                                                                else "The current stage failed")
+        default = "Approval is pending" if action["kind"] == "approval" else "The current stage failed"
+        reason = action.get("reason") or state["stages"][blocked_stage].get("reason") or default
         blockers.append({"stage": blocked_stage, "reason": reason})
     if action["kind"] == "inspect_execution":
         blockers.extend({"stage": run["stage"], "reason": f"{run['name']} is {run['status']}", "receipt": run["id"]}
                         for run in action["runs"][:5])
-    current_runs = ([r for r in state["runs"] if r["stage"] == stage and r["epoch"] == state["stages"][stage]["epoch"]]
-                    if stage else [])
-    latest_runs = {}
-    for run in reversed(current_runs):
-        latest_runs.setdefault((run["kind"], run["name"], run.get("module")), run)
     failures = [r for r in reversed(state["runs"]) if r["status"] in {"failed", "unresolved"}][:5]
     if not blockers:
-        failed = [run for run in latest_runs.values() if run["status"] == "failed"
-                  and (run["kind"] != "check" or run["name"] in state["config"]["stage_checks"].get(
-                      "review" if run.get("module") else stage, []))]
-        blockers.extend({"stage": stage, "reason": run.get("error") or f"{run['name']} failed", "receipt": run["id"]}
-                        for run in failed[:5])
+        if result.get("module"):
+            failed.sort(key=lambda run: run.get("module") != result["module"])
+        blockers.extend({"stage": stage, "reason": run.get("error") or f"{run['name']} failed", "receipt": run["id"],
+                         **({"module": run["module"]} if run.get("module") else {})} for run in failed[:5])
     evidence = []
     upstream_stale = "configuration" in stale or state["aborted"]
     for name in stage_order(state):
@@ -144,7 +147,7 @@ def intake_template(state):
     return {"status": "pass", "summary": "", "artifacts": [], "findings": [], "details": details}
 
 
-def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, code: str) -> dict:
+def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, code: str, failed: list) -> dict:
     from .cli import skill_for
     stage = current(state)
     result = {"task": workflow.task, "goal": state["goal"], "repository": str(workflow.root),
@@ -219,11 +222,24 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
         wave = state["waves"][state["wave_index"]] if state["wave_index"] < len(state["waves"]) else []
         active = [mid for mid in wave if state["modules"][mid]["status"] in {"running", "awaiting_host"}]
         pending = [mid for mid in wave if state["modules"][mid]["status"] == "pending"]
+        if len(active) > 1 and failed:
+            # Keep the next task, its design inputs and the suggested check on the same module.
+            needs_repair = {run.get("module") for run in failed}
+            active.sort(key=lambda mid: mid not in needs_repair)
         candidates = active + pending
         result["ready_modules"] = candidates if result["execution"]["delegation"] == "native" else candidates[:1]
         if not candidates:
-            result["action"] = ({"kind": "merge_wave", "command": command(workflow, "merge-wave")} if wave
-                                else {"kind": "submit_stage", "completion": completion})
+            if not wave:
+                result["action"] = {"kind": "submit_stage", "completion": completion}
+                return result
+            from .worktrees import check_merge_ready
+            try:
+                check_merge_ready(workflow, state, wave)
+                result["action"] = {"kind": "merge_wave", "command": command(workflow, "merge-wave")}
+            except HarnessError as error:
+                result["action"] = {"kind": "diagnose", "stage": stage, "wave": wave, "reason": str(error),
+                                    "instruction": "Inspect git status and module evidence. Preserve existing work. "
+                                                   "Resolve the problem before requesting next again."}
             return result
         mid = candidates[0]
         module = state["modules"][mid]
@@ -254,13 +270,23 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
                           "instruction": "Default to the current checkout. A separate development worktree needs explicit user consent.",
                           "command": command(workflow, "authorize-branch", "--module", mid,
                                              "--actor", "user", "--note", "<actual user approval>")}
+        if action["kind"] == "implement_task" and local_module(state):
+            action["verify_and_finish"] = command(workflow, "submit-module", mid, "--result",
+                                                   "<module.json>", "--verify-and-finish")
         result["action"] = action
     else:
         result["action"] = {"kind": "execute_skill", "completion": completion}
     return result
 
 
-def advance(workflow) -> dict:
+def local_module(state):
+    policy = state["workflow"]
+    return (policy["profile"] == "codex" and policy["assistance"] == "autonomous" and
+            policy["target"] == "local" and state.get("execution_mode") == "checkout" and
+            len(state["modules"]) == 1)
+
+
+def advance(workflow, *, prepare=False) -> dict:
     with file_lock(workflow.lock_path):
         state = workflow.load(active=False, config_check=False)
         stage = current(state)
@@ -279,7 +305,7 @@ def advance(workflow) -> dict:
             target = workflow.directory / "artifacts" / f"tasks-{uuid.uuid4().hex[:12]}.json"
             atomic_json(target, intake["details"]["tasks"])
             workflow.plan(str(target))
-            return advance(workflow)
+            return advance(workflow, prepare=prepare)
         if stage == "design_approval" and not state["workflow"]["enabled"]["design"]:
             intake = workflow.report_for(state, "intake")
             target = workflow.directory / "artifacts" / f"decision-{uuid.uuid4().hex[:12]}.json"
@@ -290,6 +316,9 @@ def advance(workflow) -> dict:
             submit(workflow, str(target))
             return advance(workflow)
     workflow.enter(stage)
+    if prepare and stage == "implement" and local_module(state):
+        from .worktrees import prepare as prepare_module
+        prepare_module(workflow, next(iter(state["modules"])), checkout_only=True)
     with file_lock(workflow.lock_path):
         return packet(workflow, workflow.load())
 

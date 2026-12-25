@@ -54,6 +54,17 @@ def policy_stage(state: dict, stage: str) -> dict:
     return item
 
 
+def validate_findings(report):
+    findings = report.get("findings", [])
+    require(isinstance(findings, list), "report.findings must be an array")
+    for finding in findings:
+        require(isinstance(finding, dict) and finding.get("severity") in
+                {"blocker", "warning", "suggestion"}, "Invalid finding severity")
+        nonempty(finding.get("message"), "finding.message")
+        require(finding["severity"] != "blocker" or finding.get("resolved") is True,
+                "Unresolved blocker prevents stage completion")
+
+
 def human_gate(state: dict, stage: str, report: dict | None = None) -> bool:
     if stage == "knowledge":
         return state["workflow"]["knowledge_approval"] and (report or {}).get("details", {}).get("outcome") != "no_changes"
@@ -394,14 +405,7 @@ class Workflow:
         artifacts = strings(report.get("artifacts"), "report.artifacts")
         details = report.get("details", {})
         require(isinstance(details, dict), "report.details must be an object")
-        findings = report.get("findings", [])
-        require(isinstance(findings, list), "report.findings must be an array")
-        for finding in findings:
-            require(isinstance(finding, dict) and finding.get("severity") in
-                    {"blocker", "warning", "suggestion"}, "Invalid finding severity")
-            nonempty(finding.get("message"), "finding.message")
-            require(finding["severity"] != "blocker" or finding.get("resolved") is True,
-                    "Unresolved blocker prevents stage completion")
+        validate_findings(report)
         if stage in {"design_audit", "review"}:
             require("findings" in report, "An explicit findings array is required, including when empty")
         from . import design_guard

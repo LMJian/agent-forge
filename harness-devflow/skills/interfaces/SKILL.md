@@ -1,6 +1,6 @@
 ---
 name: interfaces
-description: "Apply approved schemas and code generation at the selected interfaces stage of an active Harness workflow."
+description: "Active Harness interfaces only. Apply approved schema changes or regenerate code."
 ---
 
 # Interface updates

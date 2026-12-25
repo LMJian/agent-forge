@@ -18,9 +18,12 @@ def executing(workflow: Workflow, state: dict) -> list[str]:
     return state["waves"][state["wave_index"]]
 
 
-def prepare(workflow: Workflow, module: str) -> dict:
+def prepare(workflow: Workflow, module: str, *, checkout_only=False) -> dict:
     with file_lock(workflow.lock_path):
         state = workflow.load()
+        if checkout_only:
+            require(state["execution_mode"] == "checkout" and len(state["modules"]) == 1,
+                    "Expected one checkout module")
         wave = executing(workflow, state)
         require(module in wave, f"Module is not in the current wave: {wave}")
         item = state["modules"][module]
@@ -125,6 +128,16 @@ def checkpoint(workflow: Workflow, module: str, step: str, summary: str, checks:
         return recorded[-1]
 
 
+def validate_coverage(workflow, state, module, report):
+    item = state["modules"][module]
+    tasks = strings(report.get("completed_tasks"), "module.completed_tasks")
+    planned = workflow.report_for(state, "plan")["details"]["tasks"][module]
+    require(set(tasks) == {t["id"] for t in planned}, "Completion must cover the planned task IDs")
+    coverage = strings(report.get("acceptance"), "module.acceptance")
+    require(set(coverage) == set(item["acceptance"]), "Module completion must cover its assigned acceptance criteria")
+    return tasks, planned
+
+
 def complete(workflow: Workflow, module: str, source: str) -> dict:
     with file_lock(workflow.lock_path):
         state = workflow.load()
@@ -153,16 +166,12 @@ def complete(workflow: Workflow, module: str, source: str) -> dict:
         else:
             require(vcs.is_ancestor(path, item["base"]) and code != item["initial_fingerprint"],
                     "Module needs an implementation change")
-        tasks = strings(report.get("completed_tasks"), "module.completed_tasks")
-        planned = workflow.report_for(state, "plan")["details"]["tasks"][module]
-        require(set(tasks) == {t["id"] for t in planned}, "Completion must cover the planned task IDs")
+        tasks, planned = validate_coverage(workflow, state, module, report)
         if state["workflow"]["assistance"] == "guided":
             require([c["task"] for c in item["checkpoints"]] == [t["id"] for t in planned],
                     "Guided execution requires verified checkpoints for every planned task")
         for entry in item["checkpoints"]:
             verify_snapshots(workflow.root, entry["evidence"])
-        coverage = strings(report.get("acceptance"), "module.acceptance")
-        require(set(coverage) == set(item["acceptance"]), "Module completion must cover its assigned acceptance criteria")
         artifact_names = strings(report.get("artifacts"), "module.artifacts")
         artifact_names = [*artifact_names, *(e["path"] for entry in item["checkpoints"] for e in entry["evidence"])]
         check_ids = strings(report.get("checks"), "module.checks")
@@ -191,22 +200,47 @@ def complete(workflow: Workflow, module: str, source: str) -> dict:
         return item
 
 
+def _check_module(workflow: Workflow, mid: str, item: dict) -> None:
+    path = module_path(workflow, item)
+    verify_snapshots(workflow.root, item["evidence"])
+    require(vcs.fingerprint(path) == item["fingerprint"], f"Module {mid} changed after verification")
+
+
+def _merge_pending(workflow: Workflow):
+    return bool(vcs.git(workflow.root, "rev-parse", "--quiet", "--verify", "MERGE_HEAD", check=False))
+
+
+def check_merge_ready(workflow: Workflow, state: dict, wave: list[str]) -> None:
+    """Validate all siblings before the first write, including after a partial merge."""
+    require(all(state["modules"][mid]["status"] in {"verified", "merged"} for mid in wave),
+            "Every module in the wave must be verified before merging")
+    require(not any(r["status"] in {"running", "unresolved"} for r in state["runs"]), "Checks are still running")
+    # Resolving all conflicts in favor of HEAD can leave a clean index but an unfinished merge.
+    require(vcs.clean(workflow.root) and not _merge_pending(workflow),
+            "Inspect the owning checkout, resolve any merge conflicts and commit before resuming wave merge")
+    # Check the first merge candidate last, immediately before integration.
+    for mid in reversed(wave):
+        _check_module(workflow, mid, state["modules"][mid])
+
+
 def merge_wave(workflow: Workflow) -> dict:
     with file_lock(workflow.lock_path):
         state = workflow.load()
         wave = executing(workflow, state)
-        require(all(state["modules"][mid]["status"] in {"verified", "merged"} for mid in wave),
-                "Every module in the wave must be verified before merging")
-        require(not any(r["status"] in {"running", "unresolved"} for r in state["runs"]), "Checks are still running")
-        require(vcs.clean(workflow.root), "Resolve any merge conflicts and commit before resuming wave merge")
-        for mid in wave:
+        check_merge_ready(workflow, state, wave)
+        for index, mid in enumerate(wave):
             item = state["modules"][mid]
-            path = module_path(workflow, item)
-            verify_snapshots(workflow.root, item["evidence"])
-            require(vcs.fingerprint(path) == item["fingerprint"], f"Module {mid} changed after verification")
-            if not vcs.is_ancestor(workflow.root, item["head"]):
+            if index:
+                # A hook or worker can change another checkout during a preceding merge.
+                _check_module(workflow, mid, item)
+            integrated = vcs.is_ancestor(workflow.root, item["head"])
+            if integrated and item["status"] == "merged":
+                continue
+            if not integrated:
                 try:
                     vcs.git(workflow.root, "merge", "--no-ff", "--no-edit", item["head"])
+                    require(not _merge_pending(workflow) and vcs.is_ancestor(workflow.root, item["head"]),
+                            f"Module {mid} merge not committed. Inspect Git status before resuming.")
                 except Exception:
                     workflow.save(state, "merge_interrupted", module=mid)
                     raise

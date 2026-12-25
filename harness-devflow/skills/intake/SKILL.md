@@ -1,43 +1,37 @@
 ---
 name: intake
-description: "Define acceptance and implementation tasks for the intake stage of an active Harness workflow."
+description: "Active Harness intake only. Define acceptance, feasibility, scope and tasks."
 ---
 
 # Requirement intake
 
-Use the current `next` packet. Preserve prior decisions and the pre-change baseline. Map the
-requested behavior to existing components. For unclear behavior or an explicit recon binding
-follow [capability handoff](../../references/capabilities.md). Automatic recon uses the bundled
-[brownfield-recon](../brownfield-recon/SKILL.md) when needed. Honor configured providers.
+Use the current packet. Preserve prior decisions and the baseline. Map the behavior to
+existing components. For unclear behavior or bound recon follow [handoff](../../references/capabilities.md).
+Honor configured providers. Automatic recon uses [brownfield-recon](../brownfield-recon/SKILL.md).
 
-Write one short decision artifact with scope, observable acceptance IDs, module ownership,
-existing behavior to keep or change, approach and open decisions. Link available evidence.
-Prefer one module. For material or uncertain contracts follow [design changes](../../references/design-changes.md).
-Use server-tech-design for the concrete backend proposal and select `design_approval`.
-For instrumentation map each field to an existing source and missing behavior
-[before coding](../../references/review-scope.md#observation-only-work). For UI include
-[platforms and states](../../references/ui-review.md).
+Write one short artifact with scope, acceptance IDs, modules, retained and changed behavior,
+approach, open decisions and evidence. Prefer one module. For material or uncertain contracts
+follow [design changes](../../references/design-changes.md). For a concrete backend proposal
+use server-tech-design and select `design_approval`. Map instrumentation fields to sources
+and missing behavior [before coding](../../references/review-scope.md#observation-only-work).
+For UI include [platforms and states](../../references/ui-review.md).
 
-For Codex fill `result_template`. The linked IDs are editable. Expand tasks, criteria and
-scenarios to cover the actual scope. The template never establishes acceptance.
+Every profile needs `details.approach` when design is off and `details.verification` when
+test design is off. Include `details.engineering` with `reason` and `checks` per listed area.
+`minimal_change` requires a configured review regression. Empty checks need an inapplicability
+reason. Pin [measured bounds](../../references/engineering-budgets.md) for affected resources.
 
-- Explain feasibility. Set `risks` to `[]` only after a low-risk assessment. For uncertain
-  platform behavior consult primary documentation. Prove critical assumptions with the
-  smallest representative `run-check` experiment before committing to the architecture.
-  Use the [packet contract](../../references/codex-workflow.md#decide-and-prove) for risks,
-  alternate executors, previews and complex journeys. Unproven critical risks block intake.
-- Cover every criterion and every step through the final observable side effect with product
-  scenarios. Set step proof from the requirement (`runtime` or `artifact`). Check that any
-  suggested command and proof match that boundary. Supply an independent oracle. Builds,
-  mocks and replay cannot establish live behavior. Keep unavailable steps visible.
-- Assign every criterion to a module and verifiable task.
+For Codex fill the complete `result_template`. Adapt linked IDs and expand tasks as needed.
+The template cannot establish acceptance.
 
-Every profile requires `details.engineering`. For each area in `next.engineering.areas` supply
-`reason` and `checks`. Include at least one configured final review regression for
-`minimal_change`. Other areas can use empty checks only with an inapplicability reason.
-Pin [measured bounds](../../references/engineering-budgets.md) for affected resource areas.
+- Assess feasibility. Use `risks: []` only for low risk. Check uncertain platform behavior
+  against primary documentation. Prove critical assumptions with a small representative
+  `run-check` before choosing the architecture. Unproven critical risks block intake.
+- Assign every criterion to a module and verifiable task. Cover all criteria and journey
+  steps through the final side effect with product scenarios. Select step proof (`runtime`
+  or `artifact`) from the requirement. Confirm each proposed check measures that outcome
+  against an independent oracle. Builds, mocks and replay cannot prove live behavior.
+  Keep unavailable steps visible. See [complex cases](../../references/codex-workflow.md#decide-and-prove).
 
-For every profile, including Codex, fill `details.approach` when design is off and
-`details.verification` when test design is off. These describe the overall approach and
-acceptance check in addition to individual task checks. See [intake fields](../flow/references/runtime.md#stage-result-bodies).
-Submit with [the shared result contract](../flow/SKILL.md#results).
+For a small local fix use `submit --result FILE --prepare`. Otherwise follow
+[intake fields](../flow/references/runtime.md#stage-result-bodies) and [submission](../flow/SKILL.md#results).

@@ -1,6 +1,6 @@
 ---
 name: design-audit
-description: "Audit acceptance coverage and module contracts at the selected design_audit stage of an active Harness workflow."
+description: "Active Harness design audit only. Check module contracts and acceptance coverage."
 ---
 
 # Design audit

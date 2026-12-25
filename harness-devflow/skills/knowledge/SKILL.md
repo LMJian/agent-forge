@@ -1,6 +1,6 @@
 ---
 name: knowledge
-description: "Record optional project knowledge at the selected knowledge stage of an active Harness workflow."
+description: "Active Harness knowledge stage only. Capture reusable project lessons after delivery."
 ---
 
 # Knowledge closure

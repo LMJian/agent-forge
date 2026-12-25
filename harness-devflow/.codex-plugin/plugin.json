@@ -1,6 +1,6 @@
 {
   "name": "harness-devflow",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Codex development workflow with early feasibility probes, automated verification and acceptance evidence.",
   "author": {
     "name": "Harness Devflow contributors"

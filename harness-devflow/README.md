@@ -157,7 +157,19 @@ python3 scripts/validate_distribution.py
 分发时保存源码提交和校验器输出的 `package_sha256`。升级后在实际缓存再执行一次，比较共享文件摘要，
 另查宿主专用清单、启用状态和版本。测试、安装和新会话触发结果要分别记录，见 [路由与行为评测](evals/README.md)。
 
-### 升级到 1.3.0
+### 1.4.0 的本地短流程与多模块恢复
+
+单模块、本地、自动执行的 Codex 任务可以用 `start --goal ... --next` 获取首份需求模板。
+提交需求时加 `--prepare`，实现完成后按返回的 `action.verify_and_finish` 运行
+`submit-module ID --result FILE --verify-and-finish`。模块报告无需手填检查回执。
+审核和集成仍要分别验证并提交。原有逐步命令继续有效。
+详见 [短流程](skills/flow/references/runtime.md#short-local-path)。
+
+并行任务的诊断指向失败模块。合并前整批核验证据，遇到冲突或 Git 未生成合并提交时，
+先检查实际状态，在授权范围内完成合并再用 `next` 恢复。发布前可复跑
+[真实状态路由](evals/README.md) 和 [多文件行为评测](evals/complex.md)。
+
+### 从 1.0.x 升级时
 
 - 用户选用、已有活跃任务或项目设为默认时才启动 Harness。普通问答直接回答。小修复在当前
   checkout 用一个模块，Codex 从 intake 计算计划。涉及接口、存储、流程变化和外部交付时保留相应检查。

@@ -377,6 +377,8 @@ def validate(workflow, state, report):
                 require(expected_loss or case["entries"] == case["events"] or any(
                     f.get("severity") == "warning" and not f.get("resolved") and f.get("message") == reason
                     for f in report["findings"]), "Keep event count gaps visible as an unresolved warning")
-            require(before == after, "Retained behavior differs from the baseline")
+            require(before == after, f"{key}/{scenario}: Retained behavior differs from the baseline. "
+                    "Compare the same previously supported input on both versions. Record a requested bug fix "
+                    "separately with its failing baseline and passing regression. Do not rewrite observations.")
         require(markers, f"{key}: need at least one executed regression")
     return artifacts

@@ -1,46 +1,43 @@
 ---
 name: review
-description: "Review changes for an active Harness task or an explicitly requested Harness review of an existing diff."
+description: "Review active Harness work or an existing diff or MR selected for Harness review."
 ---
 
 # Code review and verification
 
-For an existing diff without a task use [review entry](../flow/SKILL.md#start-or-resume).
-Use the latest packet's `review_context` or accepted intake, tasks and selected designs.
-For read-only reviews preserve the diff. Save findings and reproduction evidence before
-`fail review --reason "blocker and report path"` when unresolved blockers remain.
+Use [review entry](../flow/SKILL.md#start-or-resume) for existing diffs only when Harness
+was selected. Otherwise review directly. Follow `review_context` or accepted intake, tasks and
+designs. Preserve read-only diffs. Save findings and reproductions before
+`fail review --reason "blocker and report path"` for unresolved blockers.
 
-Review the complete diff against the recorded base, including staged, unstaged, generated
-and untracked files. Use `review_scope` in the packet. Run `review-scope` for required item
-details or after edits. Inspect unscanned paths. For MR, instrumentation or compatibility
-risks follow [scope and CI checks](../../references/review-scope.md). Check previous failures,
-release evidence, counterexamples, metadata drift and affected consumers. For observation
-compare with baseline under disabled, failing and timed-out reporting.
+Inspect the entire diff from the recorded base, including staged, unstaged, generated and
+untracked files. Use `review_scope` and run `review-scope` for details or after edits.
+Inspect unscanned paths. Check past failures, counterexamples, release evidence, metadata
+and consumers. For MR, observation or compatibility follow [scope and CI](../../references/review-scope.md).
+Compare disabled, failing and timed-out reporting against baseline. Separate retained behavior
+(same input and result) from requested repairs (failing baseline and passing regression).
+Preserve both observations and report gaps.
 
-For `professional_method.provider=builtin` review directly. Otherwise use
-[capability handoff](../../references/capabilities.md). Carry findings covering this revision
-and scope into one report. Apply relevant [review criteria](../../references/review-criteria.md)
-including correctness, security, concurrency and compatibility. Flag obsolete code and tests
-against current requirements. Repair only within scope.
+Review directly for `professional_method.provider=builtin`. Otherwise use
+[handoff](../../references/capabilities.md). Consolidate findings for this revision.
+Apply [review criteria](../../references/review-criteria.md) including correctness, security,
+concurrency and compatibility. Flag obsolete code and tests. Repair only within scope.
 
-Run `design-check` for the full diff. Explain unsupported files and coverage limits. Unapproved
+Run `design-check` on the full diff. Explain unsupported files and missed risks. Unapproved
 interface, storage or material flow changes block delivery. Follow [design changes](../../references/design-changes.md)
-including review-only decisions. Inspect `review_requirements` and risks the scanner missed.
-For changed loops assess partial failure. For dependency calls trace outcomes to actual
-producers, including unchanged repositories read-only. Record applicable
+including review-only decisions. Inspect `review_requirements`. Check loops for partial failure.
+Trace dependencies to actual producers, including unchanged repositories read-only. Record
 [behavior evidence](../../references/behavior-review.md) with production anchors, executed
-counterexamples, independent oracle and mock boundary. Critical gaps block completion.
+counterexamples, independent oracle and mock limits. Critical gaps block completion.
 
-Reassess [engineering budgets](../../references/engineering-budgets.md) against actual changes.
-Reuse intake when unchanged. Supply `details.engineering` for corrections or standalone review.
-Keep accepted checks. Functional success alone cannot establish cost.
+Reassess [engineering budgets](../../references/engineering-budgets.md). Reuse unchanged intake
+or supply `details.engineering` for corrections and standalone reviews. Keep accepted checks.
 
 Follow `review_preparation` for authorized remote delivery. Verify final code after fixes.
-Reuse eligible evidence and reassess affected findings. A history-only change needs a new
-binding after checking effective inputs. Trace each accepted outcome to its final side effect.
-Inspect the actual environment, outputs and oracle. Build, partial results or error handling
-alone cannot prove success. Keep unexecuted cases pending or explicitly user-waived.
+Reuse eligible evidence and reassess affected findings. Rebind history-only changes after
+checking inputs. Inspect actual environment and outputs through the final side effect.
+Keep unexecuted cases pending or explicitly user-waived.
 
-Submit [one review result](../flow/SKILL.md#results) with explicit findings and evidence
-anchors only with current passing checks and no unresolved blockers. Fail with the observed
-cause when retries are exhausted. Preserve assertions and retry limits.
+Submit [one result](../flow/SKILL.md#results) with findings and evidence anchors only after
+current checks pass and blockers are resolved. Preserve assertions and retry limits.
+Fail with the observed cause when retries are exhausted.

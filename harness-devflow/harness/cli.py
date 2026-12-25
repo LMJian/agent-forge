@@ -75,6 +75,7 @@ def parser() -> argparse.ArgumentParser:
     start = commands.add_parser("start")
     start.add_argument("--goal", required=True)
     start.add_argument("--base")
+    start.add_argument("--next", action="store_true", help="Enter the first stage and return its work packet")
     add_workflow_flags(start)
     review = commands.add_parser("start-review", help="Review existing changes without manufacturing development history")
     review.add_argument("--goal", required=True)
@@ -135,6 +136,8 @@ def parser() -> argparse.ArgumentParser:
     submit = commands.add_parser("submit", help="Validate the current stage result and build its evidence envelope")
     submit.add_argument("--result", required=True)
     submit.add_argument("--next", action="store_true", help="Return the next work packet after a successful submission")
+    submit.add_argument("--prepare", action="store_true",
+                        help="Return the next packet and prepare an eligible single local checkout")
     batch = commands.add_parser("submit-batch", help="Autonomous ordered submission with identical validation")
     batch.add_argument("--results", required=True)
     handoff = commands.add_parser("handoff", help="Write a host-neutral task context packet")
@@ -185,6 +188,8 @@ def parser() -> argparse.ArgumentParser:
     done = commands.add_parser("submit-module")
     done.add_argument("module")
     done.add_argument("--result", required=True)
+    done.add_argument("--verify-and-finish", action="store_true",
+                      help="Verify one local module, file its implementation report and stop at review")
     export = commands.add_parser("export")
     export.add_argument("--output", required=True)
     commands.add_parser("install-git-hook")
@@ -200,6 +205,59 @@ def parser() -> argparse.ArgumentParser:
     record.add_argument("--handle", required=True)
     record.add_argument("--replace-handle", help="Previous handle after checking the actual host schedule")
     return p
+
+
+def follow_up(workflow, message, **options):
+    try:
+        return guidance.advance(workflow, **options)
+    except (HarnessError, OSError, ValueError, KeyError, TypeError) as error:
+        raise HarnessError(f"{message}. Inspect status before retrying next. Do not resubmit: {error}") from error
+
+
+def verify_and_finish(workflow, module, source):
+    """One implementation report for one checkout. Keep review and acceptance separate."""
+    from .engine import validate_findings
+    from .model import nonempty, strings
+    from .storage import snapshots, verify_snapshots
+    from .verification import verify
+
+    with file_lock(workflow.lock_path):
+        state = workflow.load()
+        require(guidance.local_module(state), "Requires an autonomous local Codex task with one checkout module")
+        require(module in worktrees.executing(workflow, state) and state["modules"][module]["status"] == "running",
+                "Prepare the current module before verifying it")
+        raw = read_json(inside(workflow.root, source))
+        require(not {"schema_version", "module", "stage", "checks", "_contract_approval"} & set(raw),
+                "Supply a module body without envelope fields or receipts")
+        require(raw.get("status") == "pass" and isinstance(raw.get("details", {}), dict),
+                "Provide a passing implementation report with valid details")
+        nonempty(raw.get("summary"), "module.summary")
+        validate_findings(raw)
+        worktrees.validate_coverage(workflow, state, module, raw)
+        evidence = snapshots(workflow.root, strings(raw.get("artifacts"), "module.artifacts"))
+        epoch = state["stages"]["implement"]["epoch"]
+        code = vcs.fingerprint(workflow.root)
+    batch = verify(workflow, module)
+    if batch["status"] != "passed":
+        return batch
+    with file_lock(workflow.lock_path):
+        latest = workflow.load()
+        require(latest["stages"]["implement"]["epoch"] == epoch and guidance.local_module(latest)
+                and latest["execution_hash"] == state["execution_hash"] and code == vcs.fingerprint(workflow.root),
+                "Implementation changed while checking. Inspect next before resubmitting")
+        verify_snapshots(workflow.root, evidence)
+        require(read_json(inside(workflow.root, source)) == raw, "Module body changed while checking")
+        report = workflow.directory / "artifacts" / f"module-{module}-{uuid.uuid4().hex[:12]}.json"
+        atomic_json(report, {**raw, "module": module, "stage": "implement", "schema_version": REPORT_SCHEMA,
+                             "checks": [r["id"] for r in batch["checks"]]})
+    worktrees.complete(workflow, module, str(report))
+    try:
+        workflow.complete("implement", str(report))
+    except (HarnessError, OSError, ValueError, KeyError, TypeError) as error:
+        raise HarnessError(f"Module recorded. Inspect next before finishing implement. Do not resubmit the module: {error}") from error
+    packet = follow_up(workflow, "Implementation recorded")
+    packet["module_verification"] = batch
+    return packet
 
 
 def execute(args: argparse.Namespace) -> dict:
@@ -274,8 +332,9 @@ def execute(args: argparse.Namespace) -> dict:
     w = Workflow(root, args.task)
     cmd = args.command
     if cmd == "start":
-        return w.start(args.goal, args.base, options=selected_options(args), mr=args.mr,
-                       target_ref=args.target_ref, observation=args.observation)
+        result = w.start(args.goal, args.base, options=selected_options(args), mr=args.mr,
+                         target_ref=args.target_ref, observation=args.observation)
+        return follow_up(w, "Task created") if args.next else result
     if cmd == "start-review":
         require(args.base or args.mr or args.target_ref, "Specify --base, --target-ref, or --mr")
         return w.start(args.goal, args.base, options={"entry": "review", "profile": "light", "target": args.target,
@@ -319,12 +378,9 @@ def execute(args: argparse.Namespace) -> dict:
         return guidance.advance(w)
     if cmd == "submit":
         result = guidance.submit(w, args.result)
-        if not args.next:
-            return result
-        try:
-            return guidance.advance(w)
-        except (HarnessError, OSError, ValueError, KeyError, TypeError) as error:
-            raise HarnessError(f"Submission recorded. Inspect status before retrying next. Do not resubmit: {error}") from error
+        if args.next or args.prepare:
+            return follow_up(w, "Submission recorded", prepare=args.prepare)
+        return result
     if cmd == "submit-batch":
         return guidance.submit_batch(w, args.results)
     if cmd == "handoff":
@@ -374,6 +430,8 @@ def execute(args: argparse.Namespace) -> dict:
     if cmd == "prepare-module":
         return worktrees.prepare(w, args.module)
     if cmd == "submit-module":
+        if args.verify_and_finish:
+            return verify_and_finish(w, args.module, args.result)
         with file_lock(w.lock_path):
             state = w.load()
             raw = read_json(inside(w.root, args.result))

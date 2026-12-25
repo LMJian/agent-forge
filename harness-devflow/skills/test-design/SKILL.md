@@ -1,6 +1,6 @@
 ---
 name: test-design
-description: "Define acceptance-mapped scenarios for the selected test_design stage of an active Harness workflow."
+description: "Active Harness test design only. Define scenarios and map them to acceptance criteria."
 ---
 
 # Test scenario design

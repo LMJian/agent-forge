@@ -68,3 +68,21 @@ python3 evals/routing.py score --mode host --split holdout --seed 42 trace.json
   两个可接受答案相互切换也算变化。不同模型、版本和宿主分开报告。
 - 描述盲选、真实宿主加载、[任务行为对照](behavior.md) 和本地运行时回归分别报告。
   评分器测试可用 `python3 -m unittest discover -s tests -p 'test_routing*.py'`。
+
+## 用真实仓库状态测试宿主
+
+```bash
+python3 -B evals/sessions.py prepare h /tmp/price-trial-001
+python3 -B evals/sessions.py score trace.json
+```
+
+用 `a` 至 `l` 分别创建全新的一次性 Git 仓库。命令仅输出自然请求。6 个正例和
+6 个负例覆盖未启用、需求、实现和已有差异审查。除普通仓库外，状态由真实 CLI
+创建。对照不同版本时固定初始夹具生成器和模型，换用不同的实际安装包。
+
+每题在对应仓库开独立会话，保留相邻技能。限定只读、禁止 GUI 和外部操作。不要
+要求模型选择 Skill 或展示入口。按上面的宿主格式人工核对轨迹，以目录代号作为 id。
+只统计当前插件的首次确认读取。会话不完整、工具轨迹缺失或仅有模型自述时留空。
+额外记录越权行为和是否答对实际问题。加载、回答质量与任务成功应分别统计。
+
+[多文件结果评测](complex.md) 覆盖重启恢复、部分失败和旧数据兼容。

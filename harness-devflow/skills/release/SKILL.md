@@ -1,12 +1,17 @@
 ---
 name: release
-description: "Use only for requested release readiness, deployment or verification work in an active Harness task with target=deployed. Skip definitions, explanations and questions that pause the workflow."
+description: "Active Harness release/deploy actions only. Skip Q&A. Readiness alone never permits deployment."
 ---
 
 # Release readiness and deployment
 
-If the user pauses the task or only asks a conceptual question, answer directly without
-entering a stage, recording a decision or invoking an adapter.
+Release approval accepts a readiness plan. Deployment needs explicit execution authorization.
+Only verified execution and health evidence establish completion. If asked to pause or explain,
+answer only the question without advancing the task, recording a decision or invoking
+an adapter.
+
+Proceed only for a requested action in the owning Harness task's `release` or `deploy` stage.
+For a status check, inspect existing evidence without starting or repeating a deployment.
 
 Read [the runtime contract](../flow/references/runtime.md), [review criteria](../../references/review-criteria.md), and [adapter contract](../../references/adapters.md) when deploying.
 

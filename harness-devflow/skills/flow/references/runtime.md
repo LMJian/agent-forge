@@ -240,3 +240,28 @@ from that same packet. New projects default to autonomous execution; existing ta
 Current state schemas remain readable. Codex intake probes may run configured checks before planning.
 Deterministic checks with explicit `reuse.across_stages=true` may be reused across same-checkout
 implementation/review/integration; actual execution timestamps and all input/failure guards remain.
+
+## Short local path
+
+For an autonomous local Codex fix with one module in the owning checkout, the five commands
+below cover normal state transitions. Configure real checks first. Inspect the actual code and
+contracts and run required design checks and focused regressions as usual.
+
+1. `start --goal "..." --next` returns the first work packet. Fill its intake template, including
+   the overall approach and verification when no dedicated stages own them.
+2. `submit --result intake.json --prepare` returns the next packet. It prepares only an eligible
+   single checkout, never a worktree. Stop for any selected stage or approval and follow its action.
+3. After editing, use `submit-module core --result module.json --verify-and-finish` only when
+   offered. Substitute the actual module ID. Provide the normal module body without `checks`.
+   The command runs the module checks, binds their real IDs and records the same report for the
+   module and implementation. A failed check stops submission. For already verified work, use
+   ordinary `submit-module` with the receipts instead.
+4. Read the review packet, audit the changes and run `verify`. Inspect returned results and
+   acceptance progress. Deterministic checks are reusable only under their declared policy.
+5. `submit --result review.json --next` requires an authored review, findings and evidence.
+   Follow any remaining stage. Verify the final status before claiming completion.
+
+Use `next` after interruption. If the module was recorded but the implementation stage was
+blocked, repair the reported issue before submitting only the outstanding stage. For parallel
+work, inspect the blocker’s module, preserve successful siblings and check the whole wave before
+merging. Finish a conflicted merge with the authorized resolution commit before resuming.

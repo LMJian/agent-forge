@@ -1,6 +1,6 @@
 ---
 name: delivery
-description: "Deliver an active Harness task to its selected pushed or PR/MR endpoint using project adapters."
+description: "Active Harness push or PR stage only. Push reviewed code or submit a PR/MR."
 ---
 
 # Code delivery

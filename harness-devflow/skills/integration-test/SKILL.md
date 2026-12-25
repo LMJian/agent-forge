@@ -1,6 +1,6 @@
 ---
 name: integration-test
-description: "Run the selected integration stage and acceptance scenarios of an active Harness workflow."
+description: "Active Harness integration only. Run acceptance scenarios and verify actual outcomes."
 ---
 
 # Integration verification

@@ -1,6 +1,6 @@
 ---
 name: design
-description: "Write module designs for the selected design stage of an active Harness workflow."
+description: "Active Harness design only. Draft technical designs for the selected modules."
 ---
 
 # Technical design

@@ -89,6 +89,13 @@ reader (use actual project paths, quotes and check output).
 }
 ~~~
 
+For a fix that adds support for previously failing data, test both obligations. For example,
+if an existing reader accepts an object but crashes on an older list, compare the already
+supported object on both versions for the retained case. Document the actual list failure,
+the required result and the newly passing test in separate acceptance evidence. Confirm that
+the supported case exercises the flagged contract. Never substitute an unrelated happy path
+or mark an actual regression as retained.
+
 Use repository-relative paths. Keep external evidence as a sanitized, attributable
 excerpt under the task's artifacts. The runtime pins files and verifies literal text.
 The reviewer must verify attribution, the causal link and the actual test oracle.

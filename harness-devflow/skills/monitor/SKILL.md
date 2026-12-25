@@ -1,6 +1,6 @@
 ---
 name: monitor
-description: "Observe PR/MR and CI for an active Harness monitor stage; schedule follow-up only when explicitly requested."
+description: "Active Harness monitor only. Read PR/MR and CI status. Schedule only on request."
 ---
 
 # Review request monitoring

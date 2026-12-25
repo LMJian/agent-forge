@@ -62,5 +62,21 @@
     "test_host_execution.PortableExecutionTests.test_unsupported_state_and_config_are_rejected_without_writes",
     "test_profiles.ProfileTests.test_monitor_handle_survives_resume_and_cannot_be_overwritten_accidentally",
     "test_profiles.ProfileTests.test_retrying_a_manual_failure_cannot_erase_it_by_skip_or_disable"
+  ],
+  "multi_module": [
+    "test_complex_resume.ComplexResumeTests.test_checkout_shortcut_refuses_isolated_modules",
+    "test_complex_resume.ComplexResumeTests.test_resume_targets_the_failed_sibling",
+    "test_complex_resume.ComplexResumeTests.test_stale_sibling_blocks_wave_before_first_merge",
+    "test_complex_resume.ComplexResumeTests.test_resume_only_after_conflict_resolution_commit",
+    "test_complex_resume.ComplexResumeTests.test_successful_git_exit_with_pending_merge_does_not_advance_wave"
+  ],
+  "short_path": [
+    "test_short_route.ShortRouteTests.test_five_commands_finish_only_after_explicit_review",
+    "test_short_route.ShortRouteTests.test_failed_check_stops_before_module_submission",
+    "test_short_route.ShortRouteTests.test_reject_foreign_receipts_incomplete_coverage_and_blockers_before_checks",
+    "test_short_route.ShortRouteTests.test_guided_mode_never_uses_automatic_checkout",
+    "test_short_route.ShortRouteTests.test_approval_stops_preparation",
+    "test_short_route.ShortRouteTests.test_failed_followup_advises_resume_instead_of_resubmission",
+    "test_short_route.ShortRouteTests.test_changed_report_is_not_attached_to_passing_checks"
   ]
 }
