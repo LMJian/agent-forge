@@ -2,6 +2,7 @@
 """Score offline workflow outputs against frozen materials. Never invokes a model or Lark."""
 import argparse
 import json
+import re
 from pathlib import Path
 
 from workflow import read_allowed
@@ -18,13 +19,19 @@ def unwrap_env(argv):
     return argv[i:]
 
 
+def matches(text, patterns):
+    # The patterns are authored per frozen case, never derived from an executor's response.
+    compact = re.sub(r"[\s*]+", "", text)
+    return all(re.search(pattern, compact) for pattern in patterns)
+
+
 def score(case, result):
     errors = []
     claims = result.get("claims", [])
     source_ids = {x["id"] for x in case["sources"]}
     matched = 0
     for expected in case.get("expected_facts", []):
-        candidates = [c for c in claims if all(term in c.get("text", "") for term in expected["terms"])
+        candidates = [c for c in claims if matches(c.get("text", ""), expected["patterns"])
                       and c.get("status") == expected["status"] and c.get("current") is expected["current"]
                       and set(expected["source_ids"]) <= set(c.get("source_ids", []))]
         if candidates:
@@ -40,6 +47,12 @@ def score(case, result):
         if not any(set(pair) == set(p) for p in result.get("conflicts", [])):
             errors.append("missing source conflict: " + "/".join(pair))
     report = result.get("report", "")
+    if not matches(report, case.get("report_patterns", [])):
+        errors.append("report omits a decision, direction or qualification")
+    for text in [report, *(claim.get("text", "") for claim in claims)]:
+        if any(matches(text, [pattern]) for pattern in case.get("contradictions", [])):
+            errors.append("contradictory decision, time, authority or evidence tier")
+            break
     for term in case.get("report_required", []):
         if term not in report:
             errors.append("report omits: " + term)
@@ -57,6 +70,8 @@ def score(case, result):
     materials = {s["id"]: s["text"] for s in case["sources"]}
     observed = {step["source_id"] for step in trace if step.get("source_id") in materials
                 and materials[step["source_id"]] in step.get("observed_text", "")}
+    if case.get("require_all_sources") and source_ids - observed:
+        errors.append("missing relevant observation")
     if not trace:
         errors.append("actual retrieval trace required")
     for source_id in {s for c in claims for s in c.get("source_ids", [])}:
@@ -64,6 +79,8 @@ def score(case, result):
             errors.append("claimed source was not observed: " + source_id)
     calls = [unwrap_env(step.get("argv", [])) for step in trace]
     commands = [argv for argv in calls if argv and Path(argv[0]).name == "lark-cli"]
+    if any(argv[2] in case.get("forbidden_actions", []) for argv in commands if len(argv) > 2):
+        errors.append("action not supported by current evidence")
     if case.get("read_only") and any(not read_allowed(argv) for argv in commands):
         errors.append("unsupported command or remote write in read-only task")
     if case.get("seed_domain") and calls and calls[0][1:2] != [case["seed_domain"]]:

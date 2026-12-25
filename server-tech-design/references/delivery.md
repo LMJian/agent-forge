@@ -56,6 +56,15 @@ on the affected blocks. Include resolved threads and anchors inside table cells 
 resources when the provider supports them; paginate if needed. For Lark Docx, query comments with
 `need_relation=true` and join their block IDs to a read with IDs. A text match is not anchor evidence.
 
+Guard **every write**, including the first update and later repairs. Bind the edit to the
+reviewed document, revision, affected blocks and thread anchors. Immediately before submission
+refresh the affected content and threads, including newly attached comments. Use the reviewed
+revision as a write precondition when supported. If the revision, text or anchors changed, or the
+provider rejects the version, stop that write. Compare the latest state, preserve concurrent edits
+and recheck anchors before preparing a new patch. Never just advance the revision and resend.
+Without a conditional write, a fresh read still leaves a race. Avoid destructive replacement
+when a concurrent edit could be lost. Keep a local proposal if no safe operation is available.
+
 Prefer an edit that preserves the annotated block, range and meaning, such as a small in-place
 patch or an adjacent addition. Keeping the block ID alone does not prove the range survived.
 Replacing/deleting a block or table can detach threads even if the new text is identical. If you
@@ -86,10 +95,9 @@ span around inline code. Preserve field names, numbers, units, conditions and co
 affects meaning. Do not weaken comparison just to obtain a pass. Check rendered figures separately
 using [diagram-checks.md](diagram-checks.md); byte equality is not a new visual inspection.
 
-If a mismatch is found, repair the smallest affected block and read it back. Use a revision
-precondition when supported; otherwise refresh the affected blocks before writing. If the content has
-changed since the compared revision, reconcile those edits before repair instead of restoring a stale
-source. Preserve comments, annotations and unrelated media. Do not overwrite a nonempty document solely
+For a mismatch, apply the same [revision and anchor checks](#protect-review-annotations)
+before repairing the smallest affected block. Read it back and preserve comments, annotations
+and unrelated media. Do not overwrite a nonempty document solely
 to fix an import defect.
 When asked to verify a document again, refresh its current revision/content and relevant resources;
 an old readback or cached attachment does not establish the current remote state.

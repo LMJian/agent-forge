@@ -9,14 +9,15 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import uuid
 
 from check_artifacts import active_seconds, budget_status, stamp
-from record_validation import context_key, digest, local_path
+from record_validation import context_key, digest, local_path, private_directory, private_file
 from workflow import (apply_updates, operation, option_matches, option_value, probe_key,
-                      read_allowed, require_publish_target, write_kind)
+                      read_allowed, require_publish_target, response_metadata, verify_retry, write_kind)
 
 
 def now():
@@ -25,13 +26,16 @@ def now():
 
 def save(path, value):
     temp = path.with_name(path.name + "." + uuid.uuid4().hex + ".tmp")
-    temp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+    with private_file(temp, "x") as out:
+        json.dump(value, out, ensure_ascii=False, indent=2)
+        out.write("\n")
     os.replace(temp, path)
 
 
 @contextmanager
 def ledger(root):
-    with (root / ".ledger.lock").open("a") as lock:
+    private_directory(root)
+    with private_file(root / ".ledger.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         # Roll forward a locally committed batch if interrupted between the two JSON replacements.
         journal = root / ".ledger-transaction.json"
@@ -115,6 +119,8 @@ def prepare(root, run, request, probe=False):
         attempts = run["operations"][kind]
         if probe or phase != "delivery" or not allowed or run["delivery"]["read_only"] or not attempts or attempts[-1]["status"] != "inflight":
             raise ValueError("write needs authorized delivery and a bound inflight operation")
+        if len(attempts) > 1:
+            verify_retry(root, run, kind, attempts[-2])
         if kind in ("document", "publish"):
             item = attempts[-1]
             artifact = run["artifacts"][item["content_artifact"]]
@@ -122,7 +128,7 @@ def prepare(root, run, request, probe=False):
             if not option_matches(argv, option, expected) or digest(local_path(root, artifact["path"])) != item["content_sha256"]:
                 raise ValueError("write argv/file does not match bound input artifact")
         if kind == "publish":
-            require_publish_target(root, run, argv)
+            require_publish_target(root, run, argv, key)
         if any(c.get("operation_request_tag") == attempts[-1]["request_tag"] for c in run["calls"]):
             raise ValueError("write already reserved; record/reconcile its result instead of repeating")
         if not verified.get("verified"):
@@ -145,7 +151,12 @@ def prepare(root, run, request, probe=False):
             raise ValueError("full document read requires full_read_reason; prefer section/keyword")
     cid = "call-" + uuid.uuid4().hex[:16]
     folder = root / "calls" / cid
-    folder.mkdir(parents=True)
+    private_directory(root)
+    private_directory(folder.parent, create=True)
+    folder.mkdir(mode=0o700)
+    for stream in ("stdout", "stderr"):
+        with private_file(folder / (stream + ".capture"), "xb"):
+            pass
     call = {"id": cid, "phase": phase, "argv": argv, "command": json.dumps(argv, ensure_ascii=False),
             "execution_context": ctx, "context_key": key, "probe_scope": argv[1],
             "is_probe": probe, "is_discovery": False,
@@ -184,8 +195,21 @@ def finish(root, run, cid, stdout, stderr, exit_code):
     call = next((c for c in run["calls"] if c["id"] == cid), None)
     if not call or call["outcome"] != "pending":
         raise ValueError("unknown or already sealed call; retries need a new reservation")
-    raw = local_path(root, stdout).read_bytes()
-    stderr_raw = local_path(root, stderr).read_bytes()
+    private_directory(root)
+    private_directory(root / "calls")
+    private_directory(root / "calls" / cid)
+    def capture(name, stream):
+        expected = f"calls/{cid}/{stream}.capture"
+        if name != expected:
+            raise ValueError("finish requires this call's reserved capture path")
+        path = root / expected
+        metadata = path.lstat()
+        if (not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1 or
+                metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077):
+            raise ValueError("use this call's private unlinked capture file")
+        return path.read_bytes()
+    raw = capture(stdout, "stdout")
+    stderr_raw = capture(stderr, "stderr")
     try:
         response = json.loads(raw)
         if not isinstance(response, dict):
@@ -196,16 +220,19 @@ def finish(root, run, cid, stdout, stderr, exit_code):
     for stream, content in (("stdout", raw), ("stderr", stderr_raw)):
         destination = root / "calls" / cid / (stream + ".raw")
         # Exclusive create plus hashes: never overwrite an earlier attempt's evidence.
+        if destination.is_symlink():
+            raise ValueError("sealed capture must not be a symlink")
         if destination.exists():
             if destination.read_bytes() != content:
                 raise ValueError("sealed capture differs; do not replace previous evidence")
         else:
-            with destination.open("xb") as out:
+            with private_file(destination, "xb") as out:
                 out.write(content)
         call[stream] = {"path": str(destination.relative_to(root)), "sha256": digest(destination), "bytes": destination.stat().st_size}
     call.update(finished_at=now(), exit_code=exit_code, outcome="success" if success else "failed")
     lost_context = not success and context_failed(response, raw, stderr_raw)
     if lost_context:
+        call["context_failure"] = True
         run.setdefault("context_failures", {})[call["context_key"]] = call["finished_at"]
         for key, value in run["probes"].items():
             if key == call["context_key"] or key.startswith(call["context_key"] + ":"):
@@ -219,28 +246,20 @@ def finish(root, run, cid, stdout, stderr, exit_code):
     doc = data.get("document") if isinstance(data, dict) else None
     doc = doc if isinstance(doc, dict) else {}
     call["response_summary"] = {"identity": response.get("identity"), "ok": response.get("ok"),
-        "document_id": doc.get("document_id"), "revision": doc.get("revision_id"), "content_chars": len(doc.get("content") or "")}
+        "revision": doc.get("revision_id"), "content_chars": len(doc.get("content") or "")}
+    call["response_summary"].update(response_metadata(response, call["argv"]))
     return {"call_id": cid, "outcome": call["outcome"], **call["response_summary"],
             "large_response": call["stdout"]["bytes"] > 16000,
             "next": "Read scoped excerpts, not the raw body." if success else "Inspect a bounded error excerpt; do not launch a batch on this context."}
 
 
 def source(root, run, args):
-    call = next(c for c in run["calls"] if c["id"] == args.call_id)
-    if call["outcome"] != "success":
-        raise ValueError("failed/pending call cannot supply readable factual evidence")
     evidence = json.loads((root / "evidence.json").read_text())
-    if any(s["id"] == args.id for s in evidence["sources"]):
-        raise ValueError("source ID exists; preserve old revision under its own ID")
-    item = {"id": args.id, "kind": args.kind, "locator": args.locator, "access": "readable",
-            "call_id": args.call_id, "fetched_at": call["finished_at"], "observed_at": call["finished_at"],
-            "recorded_at": now(), "provenance": args.provenance, "scope": args.scope,
-            "cache": call["stdout"]["path"], "sha256": call["stdout"]["sha256"]}
-    if call["response_summary"].get("revision") is not None:
-        item["revision"] = str(call["response_summary"]["revision"])
-    evidence["sources"].append(item)
+    apply_updates(run, evidence, {"sources": [{
+        "id": args.id, "kind": args.kind, "locator": args.locator, "call_id": args.call_id,
+        "provenance": args.provenance, "scope": args.scope}]}, root=root)
     save(root / "evidence.json", evidence)
-    return item
+    return evidence["sources"][-1]
 
 
 def repository(run, rid, path, remote_result=None):
@@ -275,14 +294,34 @@ def excerpt(root, filename, terms, cap=6000, max_hits=8):
         inner = data.get("data") if isinstance(data, dict) else None
         doc = inner.get("document") if isinstance(inner, dict) else None
         text = doc.get("content") if isinstance(doc, dict) else None
-        text = text if isinstance(text, str) else raw
+        if not isinstance(text, str):
+            items = inner.get("items") if isinstance(inner, dict) else None
+            text = ("\n".join(json.dumps(item, ensure_ascii=False) for item in items)
+                    if isinstance(items, list) and items else raw)
     except ValueError:
         text = raw
     text = re.sub(r"</(?:p|h[1-6]|li|tr)>|<br\s*/?>", "\n", text)
     text = html.unescape(re.sub(r"<[^>]+>", "", text))
-    matches = [(i, line) for i, line in enumerate(text.splitlines(), 1) if any(t.casefold() in line.casefold() for t in terms)]
-    output = "\n".join(f"{i}: {line}" for i, line in matches[:max_hits])
-    return {"file": filename, "terms": terms, "matches": len(matches), "truncated": len(output) > cap or len(matches) > max_hits, "excerpt": output[:cap]}
+    if not terms or not all(terms):
+        raise ValueError("provide nonempty search terms")
+    pattern = re.compile("|".join(map(re.escape, terms)), re.IGNORECASE)
+    matches, windows, left, omitted = 0, [], cap, False
+    for index, line in enumerate(text.splitlines(), 1):
+        match = pattern.search(line)
+        if not match:
+            continue
+        matches += 1
+        prefix = f"{index}: "
+        room = left - len(prefix) - bool(windows)
+        if matches > max_hits or room < len(match[0]):
+            omitted = True
+            continue
+        start = max(0, min(len(line) - room, match.start() - (room - len(match[0])) // 2))
+        window = line[start:start + room]
+        omitted |= len(window) < len(line)
+        left -= len(prefix) + len(window) + bool(windows)
+        windows.append(prefix + window)
+    return {"file": filename, "terms": terms, "matches": matches, "truncated": omitted, "excerpt": "\n".join(windows)}
 
 
 def main():
@@ -309,7 +348,7 @@ def main():
     parser.add_argument("--max-chars", type=int, default=6000)
     parser.add_argument("--update-file", type=Path, help="Batch source/claim/question/coverage updates with finish")
     args = parser.parse_args()
-    root = args.directory.resolve()
+    root = args.directory.absolute()
     try:
         if args.action == "excerpt":
             if not args.file or not args.keyword:
@@ -344,11 +383,11 @@ def main():
                         data = json.loads(args.update_file.read_text())
                         for entry in data.get("sources", []):
                             entry.setdefault("call_id", args.call_id)
-                        result["updates"] = apply_updates(run, evidence, data)
+                        result["updates"] = apply_updates(run, evidence, data, root=root)
                         commit_updates(root, run, evidence)
                 elif args.action == "update":
                     evidence = json.loads((root / "evidence.json").read_text())
-                    result = apply_updates(run, evidence, json.loads(args.file.read_text()))
+                    result = apply_updates(run, evidence, json.loads(args.file.read_text()), root=root)
                     commit_updates(root, run, evidence)
                 elif args.action == "operation":
                     result = operation(root, run, json.loads(args.file.read_text()))

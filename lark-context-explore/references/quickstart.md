@@ -10,6 +10,8 @@
 [{"id":"q1","text":"当前决定及取舍是什么？","status":"unanswered","claim_ids":[],"gaps":["尚未读取"],"requires":[]}]
 ```
 
+在本人独占的任务目录执行。新建任务目录默认 0700，已有共享目录需换用私密目录。不要修改他人的权限。旧任务可先用 check 只读检查。需要续跑时，暂停旧进程，确认授权和归属后把自有记录完整复制到新的私密目录，保留相对路径、原始字节、待确认的操作与调用。仅对新副本设置目录 0700、文件 0600，确认无符号链接和哈希变化再恢复。不能重置旧操作、重发写入或把缺失的历史核验补写成成功。
+
 requires 按问题选 document/message/meeting/code/runtime，不预设必须有文档。完整背景包默认 full；用户明确限定单个问题时加 `--coverage-scope targeted`。授权的远端载体用 --document / --html / --publish；--read-only 允许本地 HTML。
 
 ```bash
@@ -49,7 +51,7 @@ update.json 可以同时包含下列字段；省略未变化的字段，按 ID �
   "sources":[{"id":"s1","call_id":"真实CALL_ID","kind":"message","locator":"真实群/消息ID和时间","scope":"message","provenance":"primary"}],
   "claims":[{"id":"c1","text":"评审决定采用 B","status":"decided","current":true,"support":[{"source_id":"s1","kind":"decision","locator":"消息ID/决策原文"}]}],
   "questions":[{"id":"q1","text":"当前决定及取舍是什么？","status":"answered","claim_ids":["c1"],"gaps":[],"requires":["message"]}],
-  "coverage":{"messages":{"status":"examined","reason":"已读实际决策窗口；其余分页未覆盖","call_ids":["真实CALL_ID"]}},
+  "coverage":{"messages":{"status":"examined","reason":"已读决策窗口且无待查后续页","call_ids":["真实CALL_ID"]}},
   "round":{"branch":"decision","new_claim_ids":["c1"],"resolved_questions":["q1"],"new_conflicts":[]}
 }
 ```
@@ -57,6 +59,8 @@ update.json 可以同时包含下列字段；省略未变化的字段，按 ID �
 ```bash
 python3 <技能目录>/scripts/run_state.py update <任务目录> --file update.json
 ```
+
+响应 `has_more=true` 时，完整调查按相同环境和查询条件传 `--page-token`，将前后页的 call_id 都保留在同一行。预算用尽或后续页缺失时填 partial 和实际原因。仅 targeted 且用户确实只要求某个范围时，examined 可补 `scope_limit`，写清已查边界和未读部分。
 
 全文读取仍需 full_read_reason；大型响应先用 excerpt/rg 窄读。每轮开始查 status，只给关键事实建 claim，不逐条登记无关实体。
 

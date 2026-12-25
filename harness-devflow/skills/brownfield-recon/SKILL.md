@@ -9,6 +9,20 @@ Establish the current or historical behavior needed to answer the user's questio
 
 Resolve scripts and references relative to this SKILL.md. The same method and report contract apply whether the skill runs standalone or inside a Harness capability invocation, so a report produced either way can be reused by the other. When invoked through Harness, read the capability request (`request.json`), write the report into its `output_directory` and return artifacts to the intake wrapper. For standalone investigation, use the location rules below.
 
+## Before reading project files
+
+For a collector query restricted to a known path, run this command as the first project action.
+Use the supplied path directly, without `ls`, `find`, global globs or a preliminary content read.
+This also skips repository-wide Git history and knowledge metadata.
+
+```bash
+python3 -B <absolute-skill-dir>/scripts/collect_evidence.py --repo-root . --source-only --scope <path> --keyword '<term>' --output -
+```
+
+A filename in a listing or ignore rule never authorizes opening it. Do not use manual reads or
+glob overrides to bypass exclusions. For coverage alone, report the result and its limits, then stop.
+When the user only wants a known fact or prohibits commands, use the supplied evidence directly.
+
 ## Scope and authority
 
 - **Current behavior:** use code/runtime evidence from the relevant revision. A test that was read is not an executed test; local mocks do not verify a remote system.
@@ -69,7 +83,7 @@ python3 <absolute-skill-dir>/scripts/collect_evidence.py \
   --output <absolute-artifact-dir>/baseline-evidence.json
 ```
 
-Omit optional arguments that do not apply. Check `warnings`, structured `searches` outcomes/coverage, resolved `git.base_commit`/`merge_base_commit`, and `git.diff_semantics`. Empty legacy hit lists are not proof of absence when a query is incomplete, failed or unavailable. Branch diffs exclude uncommitted edits; inspect the separate working-tree fields. The collector identifies candidate files and samples, not verified behavioral conclusions. Do not rerun it just to fill a template.
+Omit optional arguments that do not apply. Select workflow metadata only with `--workflow-task <task>` when it belongs to this investigation. Check `warnings`, `inventory.coverage`, structured `searches` outcomes/coverage, resolved `git.base_commit`/`merge_base_commit`, and `git.diff_semantics`. A complete query only covers its eligible manifest. Do not infer absence from empty hits when ignore rules, sampling or failures limit coverage. Respect exclusions, distinguish truncated metadata from full facts and surface unconfirmed process cleanup separately. Branch diffs exclude uncommitted edits; inspect the separate working-tree fields. The collector identifies candidate files and samples, not verified behavioral conclusions. Do not rerun it just to fill a template.
 
 In Harness, collection scopes accumulate. Add directly inspected callers, configuration and contract paths in the result's `details.evidence_paths`; the runtime validates their bytes against the prepared snapshot, including added/deleted files inside declared directories. Omitted scopes conservatively cover the whole input set. Do not narrow scope to hide a changed dependency. Unrelated edits and metadata-only HEAD changes can reuse a scoped baseline; review/delivery retain their own whole-repository checks.
 

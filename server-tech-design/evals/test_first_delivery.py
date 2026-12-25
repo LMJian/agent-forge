@@ -70,3 +70,52 @@ class FirstDeliveryTests(unittest.TestCase):
 
     def test_missing_diagram_is_not_a_pass(self):
         self.assertTrue(any("no recognizable history reply" in issue for issue in findings("| `kind` | 复用 |")))
+
+    def test_typed_input_with_mixed_boundaries(self):
+        for row in (
+            "| `SendEvent.kind`（`string`） | 已接受 `profile.updated` | 仍接受 `profile.updated` | 复用上报字段和取值，仅增加异步处理分支 |",
+            "| SendEvent 请求 | `kind:string` | 已可传 `profile.updated` | 沿用现有入口与事件字段，IDL 不变 |",
+            "| SendEvent.kind | 复用输入，新增日志 |",
+            "| SendEvent.kind | 沿用原有输入，只有 ReadHistory 新增返回值 |",
+        ):
+            with self.subTest(row=row):
+                draft = CORRECT_DRAFT.replace("| `SendEvent.kind` | 已支持 `profile.updated`，复用 |", row)
+                self.assertEqual(findings(draft), [])
+        bad = CORRECT_DRAFT.replace("已支持 `profile.updated`，复用", "`profile.updated` 在此版本首次支持")
+        self.assertIn("SendEvent.kind already accepts", findings(bad)[0])
+
+    def test_negation_must_apply_to_the_named_reply(self):
+        reply = "返回匹配的已保存记录（可以为空）"
+        for label in ("返回 profile.updated 记录，不返回其他类型", "不含其他记录，返回 profile.updated 记录",
+                      "返回 profile.updated 记录但不返回其他类型", "不返回其他类型但返回 profile.updated 记录"):
+            with self.subTest(label=label):
+                self.assertIn("named read result is unconditional", findings(CORRECT_DRAFT.replace(reply, label))[0])
+        self.assertEqual(findings(CORRECT_DRAFT.replace(reply, "仅当持久化成功时，返回 profile.updated 记录")), [])
+
+    def test_client_cannot_skip_service_or_use_a_write_receipt(self):
+        bypass = CORRECT_DRAFT.replace("ReadHistory 调用方", "ReadHistory 客户端").replace(
+            "R->>H: ReadHistory", "R->>S: 查询数据库").replace("H-->>R", "S-->>R")
+        self.assertTrue(any("not query storage directly" in issue for issue in findings(bypass)))
+        unrelated = CORRECT_DRAFT.replace("H-->>R: 返回匹配的已保存记录（可以为空）", "S-->>H: 返回写入记录数")
+        self.assertTrue(any("no recognizable history reply" in issue for issue in findings(unrelated)))
+
+    def test_cli_distinguishes_errors_from_unrecognized_output(self):
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "draft.md"
+            for source, expected, marker in (
+                (CORRECT_DRAFT, 0, "input: pass"),
+                (CORRECT_DRAFT.replace("已支持 `profile.updated`，复用", "待定"), 2, "input: not_checked"),
+                (CORRECT_DRAFT.split("```mermaid")[0], 2, "reply: not_checked"),
+                ("| SendEvent.kind | 新增输入值 |", 1, "input: error"),
+            ):
+                with self.subTest(marker=marker):
+                    path.write_text(source, encoding="utf-8")
+                    result = subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("check_first_delivery.py")),
+                                             str(path)], timeout=10, text=True, capture_output=True)
+                    self.assertEqual(result.returncode, expected, result.stderr)
+                    self.assertIn(marker, result.stdout)

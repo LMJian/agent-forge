@@ -179,7 +179,11 @@ def validate(run, evidence):
                     f"{kind}: missing/invalid content fingerprint")
             if index:
                 previous = attempts[index - 1]
-                require(previous["status"] == "failed" and previous.get("confirmed_not_applied") is True,
+                require(previous["status"] == "failed" and previous.get("confirmed_not_applied") is True and
+                        (run["schema_version"] == 1 or any(c.get("id") == previous.get("call_id") and
+                         (c.get("operation_request_tag") == previous.get("request_tag") or
+                          (kind == "publish" and c.get("argv", [])[1:3] == ["apps", "+release-get"]))
+                         for c in run["calls"])),
                         f"{kind}: previous attempt uncertain/applied; reconcile instead of resubmitting")
             receipt = attempt.get("receipt", {})
             if status == "submitted":
@@ -222,12 +226,13 @@ def main():
                 apply_updates(run, evidence, {"questions": json.loads(args.questions_file.read_text())})
             if args.start:
                 run["clock"]["running"] = {"phase": "collection", "started_at": datetime.now(timezone.utc).isoformat()}
-            args.directory.mkdir(parents=True, exist_ok=True)
+            from record_validation import private_directory, private_file
+            private_directory(args.directory, create=True)
             paths = [args.directory / name for name in ("run.json", "evidence.json")]
             if any(p.exists() for p in paths):
                 raise ValueError("records already exist; resume instead of initializing")
             for path, value in zip(paths, (run, evidence)):
-                with path.open("x", encoding="utf-8") as handle:
+                with private_file(path, "x") as handle:
                     json.dump(value, handle, ensure_ascii=False, indent=2)
                     handle.write("\n")
             print("Initialized local task records; no external action performed.")

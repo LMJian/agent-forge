@@ -178,3 +178,97 @@ class DeepSeekSyncTests(unittest.TestCase):
                 cwd=fixture, check=True, capture_output=True, text=True,
             )
             self.assertEqual(result.stdout, "")
+
+    def test_rules_merge_preserves_extension_mode_backup_and_idempotence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            script, env = self.install_fixture(home)
+            local = home / "codex/AGENTS.md"
+            template = local.read_bytes()
+            previous = home / "previous.md"
+            previous.write_bytes(template.replace(b"Before mutations", b"Before edits"))
+            self.assertNotEqual(template, previous.read_bytes())
+            extra = "\n## 私有约定\nKeep ticket IDs.\n".encode()
+            local.write_bytes(previous.read_bytes() + extra)
+            local.chmod(0o660)
+            before = local.read_bytes()
+            alias = home / "alias"
+            alias.symlink_to(local)
+            for args in (["--check"], [], ["--merge-rules", local], ["--merge-rules", alias],
+                         ["--merge-rules", home / "agents/AGENTS.md"]):
+                result = subprocess.run([script, *args], env=env, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(local.read_bytes(), before)
+                self.assertFalse((home / "backups").exists())
+            subprocess.run([script, "--merge-rules", previous], env=env, check=True, capture_output=True)
+            self.assertEqual(local.read_bytes(), template + extra)
+            self.assertEqual(local.stat().st_mode & 0o777, 0o660)
+            for args in ([], ["--check"], ["--merge-rules", previous]):
+                result = subprocess.run([script, *args], env=env, check=True, capture_output=True, text=True)
+                self.assertIn("保留个人扩展", result.stdout)
+                self.assertEqual(local.read_bytes(), template + extra)
+            self.assertEqual([p.read_bytes() for p in (home / "backups").glob("*/codex/AGENTS.md")], [before])
+
+    def test_rule_preflight_stops_on_other_host_conflict_or_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            script, env = self.install_fixture(home)
+            first = home / "codex/AGENTS.md"
+            second = home / "agents/AGENTS.md"
+            first.unlink()
+            second.write_text("personal notes")
+            result = subprocess.run([script], env=env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(first.exists())
+            self.assertEqual(second.read_text(), "personal notes")
+            first.symlink_to(second)
+            result = subprocess.run([script, "--replace-rules"], env=env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertTrue(first.is_symlink())
+            self.assertEqual(second.read_text(), "personal notes")
+
+    def test_explicit_rule_replacement_and_priority_file_visibility(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            script, env = self.install_fixture(home)
+            local = home / "codex/AGENTS.md"
+            original = local.read_bytes()
+            local.write_bytes(original + b"\n# local\n")
+            previous = local.read_bytes()
+            priority = home / ".dsh/AGENTS.md"
+            priority.parent.mkdir()
+            priority.write_text("other instructions")
+            subprocess.run([script, "--replace-rules"], env=env, check=True, capture_output=True)
+            self.assertEqual(local.read_bytes(), original)
+            self.assertEqual([p.read_bytes() for p in (home / "backups").glob("*/codex/AGENTS.md")], [previous])
+            result = subprocess.run([script, "--check"], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(str(priority), result.stdout)
+            self.assertEqual(priority.read_text(), "other instructions")
+            priority.write_bytes(original)
+            subprocess.run([script, "--check"], env=env, check=True, capture_output=True)
+
+    def test_rule_replacement_failure_restores_personal_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            script, env = self.install_fixture(home)
+            local = home / "codex/AGENTS.md"
+            local.write_text("my policy")
+            shim = home / "bin/mv"
+            shim.parent.mkdir()
+            shim.write_text('#!/bin/sh\ncase "$1" in */replacement) exit 29 ;; esac\nexec "$REAL_MV" "$@"\n')
+            shim.chmod(0o755)
+            env.update(PATH=str(shim.parent) + os.pathsep + env["PATH"], REAL_MV=shutil.which("mv"))
+            result = subprocess.run([script, "--replace-rules"], env=env, capture_output=True)
+            self.assertEqual(result.returncode, 29)
+            self.assertEqual(local.read_text(), "my policy")
+
+    def test_hosts_can_share_one_rule_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            script, env = self.install_fixture(home)
+            shared = home / "shared"
+            env.update(CODEX_HOME=str(shared), DSH_AGENTS_DIR=str(shared))
+            for args in ([], ["--check"]):
+                subprocess.run([script, *args], env=env, capture_output=True, check=True)
+                self.assertEqual((shared / "AGENTS.md").read_bytes(), (home / "codex/AGENTS.md").read_bytes())

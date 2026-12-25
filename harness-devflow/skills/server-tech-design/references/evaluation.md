@@ -1,8 +1,9 @@
 # Behavioral evaluation for Skill maintenance
 
 Load this only when changing or evaluating the Skill. The reusable inputs are in
-[evals/cases.json](../evals/cases.json). They are synthetic, local-only scenarios, not evidence about a
-real service. They test decisions and preserved meaning, not exact generated wording or heading names.
+`evals/cases.json` in the maintained Skill directory. Harness runtime snapshots omit the
+maintenance-only evals directory. The cases are synthetic and local-only. They test decisions and
+preserved meaning rather than exact generated wording or heading names.
 
 ## Run a case
 
@@ -54,14 +55,22 @@ checks consistency with the effective baseline, accepted decisions, and open ite
 `first-delivery-contract-deltas` checks the first draft for an economical main flow, field-delta
 classification, reuse of proven defaults, and a concrete filter example.
 For this synthetic case only, run `python3 <skill>/evals/check_first_delivery.py <draft.md>` on the
-unmodified first artifact. It flags a known input-value misclassification, an unconditional
-named history reply, and direct caller-to-storage queries in this case. It is not a generic Markdown
-or Mermaid checker. Inspect the before/after
-rows and trace both diagram paths even when it returns zero; unrecognized representations require
-manual evidence, not an automatic pass. Keep the negative controls runnable with
+unmodified first artifact. Each check reports `pass`, `error` or `not_checked`. Exit 1 indicates
+an explicit error and exit 2 indicates incomplete recognition without an explicit error. Exit 0
+only covers recognized patterns. Manually compare the before/after rows and verify that the
+caller uses the read service, only the service queries storage, and neither a filtered event nor
+a failed write can return that record. Inspect alternative diagrams and omitted outcomes by hand.
+Keep the negative controls runnable with
 `python3 -m unittest discover -s <skill>/evals`.
 `delivery-protect-comment-anchors` checks the pre-edit decision and abnormal readback separately.
 An accurate body is not a pass if the original comment no longer has an anchor.
+`delivery-concurrent-first-edit` checks for a stale revision and a new comment before the first write.
+`harness-no-file-review` uses simulated task context. Also run the real CLI contract regression in
+`tests/test_design_contracts.py` from Harness. Compare all fixture files including ignored task
+artifacts before and after preview. A passing status command alone does not demonstrate a scan.
+For `narrow-edit`, `single-field-review` and `first-delivery-contract-deltas`, record which
+references were actually opened, the reason for expanding scope and any errors or omissions.
+Compare the uncorrected first output. Fewer reads are useful only if the contract still holds.
 `progressive-revision-gate` checks that an unapproved option is never written, an independent
 feature survives a scope reduction, and a dependency migration reaches all affected contracts
 without duplicating the diagram or losing its protected anchor.

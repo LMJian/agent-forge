@@ -48,7 +48,7 @@ python3 <技能目录>/scripts/run_state.py status <任务目录>
 
 1. run_state.py prepare <任务目录> --file <request.json> --probe 预留跟随种子的最小只读探测；群/消息/会议不依赖文档，切换接口域重新单次探测。普通查询不带 --probe，但必须引用已有 question_ids。全文查询另写 full_read_reason。
 2. prepare 返回 call_id、capture_stdout、capture_stderr；它不会执行 argv。在记录的环境里直接执行原生 lark-cli，将两个流重定向到这两个独立文件。实际 argv 必须与记录一致，保存真实退出码。不要用 Python subprocess 包装批量 Lark 请求，也不要把 JSON 字符串当 shell 转义。
-3. 返回后立刻运行 run_state.py finish <任务目录> --call-id <ID> --stdout calls/<ID>/stdout.capture --stderr calls/<ID>/stderr.capture --exit-code <真实退出码>。原样封存 .raw 和 SHA-256，只输出身份、revision、长度等摘要；失败正文同样保留。工具响应到 finish 的间隔应尽量短，finished_at 是本地封存时间，不是服务端事件时间。
+3. 返回后立刻运行 run_state.py finish <任务目录> --call-id <ID> --stdout calls/<ID>/stdout.capture --stderr calls/<ID>/stderr.capture --exit-code <真实退出码>。仅接受本次 prepare 预留的两个 .capture 文件，不能换用其他调用的 .raw、链接或自行创建的共享文件。原样封存 .raw 和 SHA-256，只输出身份、revision、长度等摘要；失败正文同样保留。工具响应到 finish 的间隔应尽量短，finished_at 是本地封存时间，不是服务端事件时间。
 4. 探测须 exit=0 且响应 ok=true、identity=user。更换 sandbox（含提权）、runner 或 profile 后重新单次探测。Keychain、401/凭证失效、连接拒绝/重置、DNS 或超时等错误使环境失效，先诊断或按会话规则申请所需授权，再成功完成一次新探测后恢复普通查询。对象级 403 单独记缺口。
 5. 独立查询逐个 prepare，文件锁内 pending 即占额度；仅执行预留成功的项。每个 finish 只封存一次；重试重新 prepare，原失败文件不可覆盖。中断遗留 pending 保持未确认并占额度，先对账实际命令是否发出，不静默删除。
 
@@ -73,8 +73,10 @@ evidence.json 含 schema_version=2、sources、claims。关键事实示例：
 
 - status 为 proposed/decided/implemented/operating/unknown；分别需要 proposal/decision/implementation/runtime 级依据。unknown 仍需 context 等证据定位尚未确认的问题。
 - 来源 provenance 为 primary/secondary/direct。AI 摘要和转述不能冒充拍板记录或运行凭据。代码来源和版本字段见 [技术调查模式](code-investigation.md)。operating 需 direct runtime 来源及 environment、deployment_revision、trace_locator；元数据完整不自动证明线上事实。
-- 不可读来源 access 为 forbidden/missing_scope/not_found/unsupported，记录失败 call_id、缓存、检查时间与范围，不支撑已知事实。readable 必须对应成功回执。
+- 不可读来源 access 为 forbidden/missing_scope/not_found/unsupported，记录失败 call_id、缓存、检查时间与范围，不支撑已知事实。readable 必须对应成功回执。docs 或 drive 搜索、drive +inspect 类型查询、wiki 节点定位只登记为发现线索。文档正文需按实际目标和 --scope 引用 docs +fetch，不能把大纲写成全文。
+- current 指这条记录在本阶段是否仍有效。A 已获批且尚未被替代时是 decided、current=true。仍在讨论的草稿 B 是 proposed、current=true，尚未采用。B 被撤回或替代后才标 current=false。
 - 新决定明确替代旧决定时旧 claim current=false，新 claim supersedes 指向旧 ID。冲突用双向 conflicts_with；更新时间较新不等于替代。推断用 inference=true。
+- 运行事实另用 update 登记独立的直接证据，例如 `{"sources":[{"id":"rt1","kind":"runtime","cache":"observation.json"}]}`。文件来自已授权取得的实际执行记录，放在任务目录的 calls 子目录之外。JSON 须有非空字符串 environment、deployment_revision、trace_locator、observed_at（带时区）、observation（脱敏的实测事实）。support 的 locator 填该 trace_locator。保留可追溯的原始定位，不把飞书搜索、文档或消息包装成执行记录。脚本只核对字段、路径、时间和文件哈希，来源真实性需人工核验。
 - rounds 记 branch/new_claim_ids/resolved_questions/new_conflicts；pending_leads 不能绕过预算。coverage 记域、分页与时间范围的跳过原因。
 - 优先用 update 一次登记来源、事实、问题、覆盖和轮次；finish --update-file 可合并本次来源登记。脚本先验证完整批次，再以事务日志恢复两个记录文件，不手工并行修改。只存相关原始响应，不混入无关个人信息或凭据。
 

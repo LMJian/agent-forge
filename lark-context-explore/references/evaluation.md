@@ -24,7 +24,7 @@ Mermaid 适配器单元测试使用明确标记的 stub 模块，只验证调用
 
 ## 决策场景
 
-随包提供六组冻结材料：纯群聊、明确替代与前史、新草稿不替代旧决定、低收益止损、不确定创建、限定范围的本地简报。以下命令可导出不含预期答案的输入，再检查执行者的离线产物：
+随包提供十组冻结材料：纯群聊、明确替代与前史、新草稿不替代旧决定、低收益止损、不确定创建、限定范围的本地简报、发布前受众变化、空搜索与运行事实、回读内容不符、未完成分页。以下命令可导出不含预期答案的输入，再检查执行者的离线产物：
 
 ```bash
 python3 <技能目录>/scripts/evaluate_behavior.py list
@@ -32,7 +32,9 @@ python3 <技能目录>/scripts/evaluate_behavior.py export --case chat-only --ou
 python3 <技能目录>/scripts/evaluate_behavior.py score --case chat-only --result result.json
 ```
 
-result.json 使用独立评估格式：claims（text/status/current/source_ids）、report（正文文本）、trace（argv/source_id/observed_text）、conflicts（来源 ID 对）、stop_reason，以及按需提供的 artifacts（交付文件名）。source_ids 引用导出输入中的 ID，引用的来源须出现在实际读取轨迹中；不伪造生产 run.json 或真实 CLI 回执。评分检查关键事实、出处锚、决策状态、矛盾、只读边界和停止行为，并输出 cli_attempts/observed_chars/report_chars；字符数是成本代理，不宣称模型 token 用量。限定范围案例还检查未要求的产物、无必要的逐次记账调用和正文长度；这些只检查提交的轨迹与产物，不能自动验证文字是否自然。
+result.json 使用独立评估格式：claims（text/status/current/source_ids）、report（正文文本）、trace（argv/source_id/observed_text）、conflicts（来源 ID 对）、stop_reason，以及按需提供的 artifacts（交付文件名）。current 表示该阶段事实或提案仍有效，未撤回且未获批的草稿用 proposed 和 current=true，不能记作已采用。source_ids 引用导出输入中的 ID，引用的来源须出现在实际读取轨迹中；不伪造生产 run.json 或真实 CLI 回执。评分检查关键事实、出处锚、决策状态、矛盾、只读边界和停止行为，并输出 cli_attempts/observed_chars/report_chars；字符数是成本代理，不宣称模型 token 用量。限定范围案例还检查未要求的产物、无必要的逐次记账调用和正文长度；这些只检查提交的轨迹与产物，不能自动验证文字是否自然。
+
+评分器用每道题预先编写的肯定表达、相反表达与同义词检查决策方向、依据、时间和范围，并检查实际读取轨迹。自然语言仍需盲审，尤其要区分否定对象、引述、提案是否撤回及实际采纳状态。漏识别同义表达时保留原答卷与评分，人工说明差异，再补区分相反含义的测试。
 
 单元测试对评分器运行合成正反例，并对真实本地工作流脚本运行探测、批量更新、事务恢复、覆盖和交付绑定场景。它们证明脚本与评分规则的行为，不能标为独立模型已通过。若要比较真实 agent，给执行者 export 结果和 Skill，在已获授权的离线环境完成任务；把实际产物交给 score，保留失败与成本。不要把根据 expected_facts 自动拼出的样例当作模型输出。
 

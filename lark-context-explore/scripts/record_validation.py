@@ -2,9 +2,28 @@
 import hashlib
 from datetime import datetime, timezone
 import json
+import os
+import stat
 from pathlib import Path
 import re
 from urllib.parse import unquote
+
+
+def private_directory(path, *, create=False):
+    """Never broaden access or silently change an existing user's directory."""
+    if os.name != "posix":
+        raise ValueError("private ledger requires POSIX permissions")
+    if create:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    metadata = path.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
+        raise ValueError("use a private task directory owned by this user (0700)")
+
+
+def private_file(path, mode):
+    def opener(name, flags):
+        return os.open(name, flags | os.O_NOFOLLOW, 0o600)
+    return open(path, mode, opener=opener, encoding=None if "b" in mode else "utf-8")
 
 
 def digest(path):
@@ -29,9 +48,20 @@ def context_key(context):
     return hashlib.sha256(json.dumps(context, sort_keys=True).encode()).hexdigest()
 
 
+def runtime_observation(path):
+    from check_artifacts import stamp
+    data = json.loads(path.read_bytes())
+    fields = ("environment", "deployment_revision", "trace_locator", "observed_at", "observation")
+    if not isinstance(data, dict) or any(not isinstance(data.get(k), str) or not data[k].strip() for k in fields):
+        raise ValueError("runtime evidence needs a direct observation with environment, revision, trace and time")
+    if stamp(data["observed_at"]) > datetime.now(timezone.utc):
+        raise ValueError("runtime observation cannot be in the future")
+    return {k: data[k] for k in fields[:-1]}
+
+
 def validate_details(run, evidence):
     from check_artifacts import stamp
-    from workflow import option_matches, read_allowed, write_kind
+    from workflow import option_matches, read_allowed, source_matches, write_kind
     errors = []
 
     def need(ok, message):
@@ -146,13 +176,19 @@ def validate_details(run, evidence):
             repo = repos.get(s.get("repository_id"))
             need(repo is not None and s.get("commit") == (repo or {}).get("head"), "code source must match repository snapshot")
             need(bool(s.get("file")) and type(s.get("line")) is int and s["line"] > 0 and is_digest(s.get("sha256")), "code source needs file/line/hash")
-        elif s.get("access") == "readable" and s.get("kind") != "runtime":
+        elif s.get("kind") == "runtime":
+            need(not s.get("call_id") and s.get("provenance") == "direct" and
+                 bool(s.get("cache")) and is_digest(s.get("sha256")) and
+                 s.get("locator") == s.get("trace_locator") and s.get("observed_at") == s.get("fetched_at"),
+                 "runtime requires separate direct evidence, not Lark search or content")
+        elif s.get("access") == "readable":
             need(bool(s.get("call_id")), "readable Lark source needs call receipt")
         if s.get("call_id"):
             call = next((c for c in run["calls"] if c.get("id") == s["call_id"]), None)
             need(call is not None and call.get("outcome") != "pending", "source needs finished call")
             if s.get("access") == "readable":
                 need(call is not None and call.get("outcome") == "success", "readable source needs successful call")
+                need(call and source_matches(call, s), "source kind or object does not match call")
             if call:
                 need(s.get("fetched_at") == call.get("finished_at"), "source fetch time must come from call receipt")
                 need(s.get("cache") == call.get("stdout", {}).get("path") and
@@ -172,7 +208,8 @@ def validate_details(run, evidence):
                          bool(repo.get("remote_receipt")) and is_digest(repo.get("remote_receipt_sha256")) and
                          repo.get("dirty") is False, "current_code requires matching remote branch receipt and clean snapshot")
         if c["status"] == "operating":
-            need(any(support.get("kind") == "runtime" and s.get("provenance") == "direct" and s.get("kind") == "runtime" and
+            need(any(support.get("kind") == "runtime" and support.get("locator") == s.get("trace_locator") and
+                     s.get("provenance") == "direct" and s.get("kind") == "runtime" and
                      all(s.get(k) for k in ("environment", "deployment_revision", "trace_locator"))
                      for support, s in supports), "operating requires direct environment/version/trace evidence")
     return errors
@@ -225,6 +262,8 @@ def check_files(root, run, evidence):
             for stream in ("stdout", "stderr"):
                 if stream in c:
                     path = verify(c[stream], f"call {c.get('id')} {stream}")
+                    if run.get("schema_version") == 2 and c[stream]["path"] != f"calls/{c['id']}/{stream}.raw":
+                        errors.append(f"call {c['id']}: mismatched capture path")
                     if stream == "stdout" and path and run.get("schema_version") == 2:
                         try:
                             response = json.loads(path.read_bytes())
@@ -232,6 +271,19 @@ def check_files(root, run, evidence):
                             response = {}
                         success = (c.get("exit_code") == 0 and isinstance(response, dict) and
                                    response.get("ok") is True and response.get("identity") == "user")
+                        from workflow import response_metadata
+                        if success:
+                            summary = c.get("response_summary", {})
+                            for key, value in response_metadata(response, c["argv"]).items():
+                                # Legacy v2 calls did not store empty/pagination flags. Missing negative
+                                # flags are safe, but never allow a real gap to disappear on resume.
+                                if key in summary:
+                                    invalid = summary[key] != value
+                                else:
+                                    invalid = bool(value) and (key != "empty_result" or any(
+                                        s.get("call_id") == c["id"] for s in evidence["sources"]))
+                                if invalid:
+                                    errors.append(f"call {c['id']}: changed or missing response metadata {key}")
                         if (c.get("outcome") == "success") != success:
                             errors.append(f"call {c.get('id')}: outcome disagrees with raw response/exit code")
         if c.get("result_path"):
@@ -242,7 +294,14 @@ def check_files(root, run, evidence):
                 errors.append(str(exc))
     for s in evidence["sources"]:
         if s.get("cache"):
-            verify({"path": s["cache"], "sha256": s.get("sha256")}, f"source {s['id']}")
+            cached = verify({"path": s["cache"], "sha256": s.get("sha256")}, f"source {s['id']}")
+            if cached and s.get("kind") == "runtime" and run.get("schema_version") == 2:
+                try:
+                    if (cached.is_relative_to(root.resolve() / "calls") or
+                            any(s.get(k) != v for k, v in runtime_observation(cached).items())):
+                        errors.append(f"source {s['id']}: runtime locator or observation mismatch")
+                except (ValueError, OSError) as exc:
+                    errors.append(f"source {s['id']}: {exc}")
         if s.get("kind") == "code" and run.get("schema_version") == 2:
             try:
                 repo = next(r for r in run["repositories"] if r["id"] == s["repository_id"])

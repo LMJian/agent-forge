@@ -3,22 +3,22 @@
   "synced_at": "2026-12-25",
   "original_files": {
     "brownfield-recon": {
-      "SKILL.md": "40601fadc9e6b34052db937d55005be3e75cb0ff40c4f3d6bff6e504289cbb9a",
+      "SKILL.md": "8973322ef4f95a651af81a06ee58f45eea5c883c24323f2bf7dd539ca4029443",
       "agents/openai.yaml": "a838f069705573ef064d3df83811b785d005e950a904272c80d1f011e626fecb",
-      "evals/cases.json": "6acb93f26c3f0a7230d0353d0f644705e83c477fa5bc7804dfb7c87018a0ec01",
-      "references/evaluation.md": "75752fdf5460516a9078c72b3006b4c6c05dfc53ffa3eaf8b87dc553a0f92cd4",
+      "evals/cases.json": "4c1ad1688f00ea769f39fda9d579178ec445566b6358e5e85e91d6c96f2272fa",
+      "references/evaluation.md": "f3974dd94e1c5b56e477651f2f6d4cb4e74bb8cd33f8619cab6aa72beb545f77",
       "references/report-contract.md": "be5a0b6dc2183fc0fe2019bc69b749fa3d301dcd3f4c0a13b7717eb2c67b6ab2",
-      "references/search-playbook.md": "58fd2e6cc86e50011624ec834a9d16d927e88884026f5960a29197ab1b0e5974",
-      "scripts/collect_evidence.py": "f05fca69d8b941f7ea42452a15a566f88b9c85257a9f9704e61f3a5730860df2"
+      "references/search-playbook.md": "e7e0eda8c74a1a1dbde7ed666abf65263448a020f2f647e2dbee15b75640491d",
+      "scripts/collect_evidence.py": "4ddf0f5a250020984baf7f45be7bc98b8c125d180cf0a0047bcf6b434bec6d7e"
     },
     "server-tech-design": {
-      "SKILL.md": "771041ec33381c9c1869b3b44cdcc8dcdb2cbaedc9292b564df879a1c1e38774",
-      "evals/cases.json": "944dbaca84a7ecce7f026c133f579d6aaa3679d2eb31d92de653b9f02eff4961",
-      "evals/check_first_delivery.py": "beb1f2c7052b55d52c9277c933fecf0569d6513d3e0f5c590322a802a30893bd",
-      "evals/test_first_delivery.py": "4d8832959f700f7d0cb34c4339b5c7dec080d96d260a405c6ccf7b2e8bb1a324",
-      "references/delivery.md": "32d8b880aa980f7114cc5ef9812845c698864ef316945e20b831291a3c8ebfb0",
+      "SKILL.md": "f76e5b0c5707a104d4bd19ce476fd9cb80e852a50b2833c8c8b3809ee0332c3c",
+      "evals/cases.json": "84236b1cfd2bd510535d5e1ebf943b42340b16baf323e8eafc856411f235b162",
+      "evals/check_first_delivery.py": "8cb96b404ec3701a2e9f0cebf590d621266339a2e8039c513d4511494c1e5f6d",
+      "evals/test_first_delivery.py": "6ba576d781e940231addbd7b90df5ecabb781c1b74d0ebe37615a098bff1a263",
+      "references/delivery.md": "799be076a7c62f5a5c6f74476034b66ed70b6891abed9df287ae6e10ea3a047d",
       "references/diagram-checks.md": "19276ed04d9abbe6996471ff306fe416205dc1bec34785218e00c0ecfaf7ae1c",
-      "references/evaluation.md": "725902697bac9d58388e7dd45707e9c42c4e2976a1e150e6ae6409f3e9c52f22",
+      "references/evaluation.md": "466259c8d9d16dc98d97139da21aa1ce72a61eedc5446a7ff1bf363e6d837e5c",
       "references/first-delivery-review.md": "4a16a82e1031f8cb86c530cb1e60e02efa9e65ebd88930c55b0c793fc33ff286",
       "references/recon-inputs.md": "7f299e0de64d4dcd91146619f4994ceeebb23d31cda79e3da55257145d73bfc3",
       "references/review-checklist.md": "384e25a268ba03e73143aefd6ad1395bfbf6d3e79ee5a6b44347f47796db947c",

@@ -189,6 +189,15 @@ class LedgerScenarios(LedgerFixture):
         with self.assertRaises(ValueError):
             state.excerpt(self.root, "large.json", ["architecture"], 13000)
 
+    def test_excerpt_centers_tail_hit_and_keeps_message_position(self):
+        path = self.root / "sample.json"
+        path.write_text(json.dumps({"data": {"items": [{"text": "x" * 14000}, {"text": "y" * 9000 + "Target-尾"}]}}))
+        result = state.excerpt(self.root, path.name, ["target-尾"], 100)
+        self.assertTrue(result["truncated"])
+        self.assertIn("Target-尾", result["excerpt"])
+        self.assertTrue(result["excerpt"].startswith("2: "))
+        self.assertLessEqual(len(result["excerpt"]), 100)
+
     def test_pause_resume_excludes_wait_and_preserves_phase_time(self):
         self.run["clock"] = {"segments": [], "running": None}
         with patch.object(state, "now", side_effect=["2026-01-01T00:00:00Z", "2026-01-01T00:00:20Z", "2026-01-01T01:00:00Z", "2026-01-01T01:00:10Z"]):
@@ -468,7 +477,7 @@ class VersionEvidenceScenarios(LedgerFixture):
         self.assertTrue(checks.validate(self.run, self.evidence))
         self.evidence["sources"][0].update(kind="runtime", provenance="direct", environment="fixture-prod",
                                           deployment_revision="fixture-release", trace_locator="fixture:trace/1")
-        self.assertEqual([], checks.validate(self.run, self.evidence))
+        self.assertTrue(checks.validate(self.run, self.evidence))
 
 
 if __name__ == "__main__":

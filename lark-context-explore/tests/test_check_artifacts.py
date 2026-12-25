@@ -2,6 +2,9 @@
 import copy
 import importlib.util
 import json
+import os
+import stat
+from unittest.mock import patch
 from pathlib import Path
 import subprocess
 import sys
@@ -20,7 +23,7 @@ def bundle(**kwargs):
     ts = "2026-10-15T10:00:00+08:00"
     ctx = {"runner": "fixture", "sandbox": "fixture", "identity": "user"}
     run["calls"] = [{"id": "probe1", "phase": "collection", "command": "fixture probe",
-                     "argv": ["lark-cli", "docs", "+fetch", "--scope", "outline", "--as", "user"],
+                     "argv": ["lark-cli", "docs", "+fetch", "--doc", "fixture-doc", "--scope", "outline", "--as", "user"],
                      "execution_context": ctx, "context_key": context_key(ctx), "is_probe": True,
                      "started_at": ts, "finished_at": ts, "outcome": "success", "exit_code": 0,
                      "stdout": {"path": "fixture.json", "sha256": "a" * 64},
@@ -114,7 +117,7 @@ class ArtifactScenarios(unittest.TestCase):
         self.assertTrue(checks.validate(run, evidence))
         evidence["sources"][0].update(kind="runtime", provenance="direct", environment="fixture",
                                       deployment_revision="fixture-rev", trace_locator="fixture-trace")
-        self.assertEqual([], checks.validate(run, evidence))
+        self.assertTrue(checks.validate(run, evidence))
 
     def test_new_decision_supersedes_old_without_erasing_history(self):
         run, evidence = bundle()
@@ -155,7 +158,7 @@ class ArtifactScenarios(unittest.TestCase):
         run["operations"]["app"] = [attempt("failed"), attempt("inflight")]
         self.assertTrue(checks.validate(run, evidence))
         run["operations"]["app"][0]["confirmed_not_applied"] = True
-        self.assertEqual([], checks.validate(run, evidence))
+        self.assertTrue(checks.validate(run, evidence))  # a bare assertion cannot replace a bound call
         run["operations"]["app"].append(attempt("inflight"))
         self.assertTrue(checks.validate(run, evidence))
 
@@ -173,6 +176,34 @@ class ArtifactScenarios(unittest.TestCase):
         run["operations"]["publish"] = [attempt("failed", confirmed_not_applied=True)]
         self.assertEqual([], checks.validate(run, evidence))
         self.assertEqual("succeeded", run["operations"]["document"][0]["status"])
+
+    def test_private_records_and_captures_ignore_permissive_umask(self):
+        import run_state as state
+        from record_validation import private_directory
+        with tempfile.TemporaryDirectory() as tmp:
+            for mask in (0o022, 0o077):
+                root = Path(tmp) / str(mask)
+                previous = os.umask(mask)
+                try:
+                    subprocess.run([sys.executable, str(SCRIPT), "init", str(root), "--topic", "test", "--start"],
+                                   check=True, capture_output=True)
+                    with state.ledger(root) as run:
+                        request = dict(argv=["lark-cli", "docs", "+search", "--as", "user"],
+                                       execution_context=dict(runner="fixture", sandbox="local", identity="user"))
+                        p = state.prepare(root, run, request, probe=True)
+                        state.finish(root, run, p["call_id"], p["capture_stdout"], p["capture_stderr"], 1)
+                    for item in [root, *root.rglob("*")]:
+                        self.assertEqual(0o700 if item.is_dir() else 0o600, stat.S_IMODE(item.stat().st_mode), str(item))
+                finally:
+                    os.umask(previous)
+            shared = Path(tmp) / "shared"
+            shared.mkdir()
+            shared.chmod(0o755)
+            with self.assertRaisesRegex(ValueError, "private task"):
+                private_directory(shared, create=True)
+            self.assertEqual(0o755, stat.S_IMODE(shared.stat().st_mode))
+            with patch("record_validation.os.name", "nt"), self.assertRaisesRegex(ValueError, "POSIX"):
+                private_directory(shared)
 
     def test_cli_init_check_and_resume_do_not_overwrite_records(self):
         with tempfile.TemporaryDirectory() as tmp:

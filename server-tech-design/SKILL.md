@@ -19,6 +19,15 @@ input artifacts and local output directory; a shared design may cover several mo
 documents/findings to the stage wrapper; do not change workflow state or imply user approval.
 Standalone design work does not require starting Harness.
 
+**Check write scope first.** If no file writes are allowed, keep the review or draft in the
+conversation. Skip saved fallbacks, publication, workflow transitions and artifact creation,
+including ignored files under `.harness`. For an existing Harness task, use `status --packet`
+only if context is needed (use Python `-B` and `GIT_OPTIONAL_LOCKS=0`). This previews task
+context only. Do not run `design-check`, which always writes a scan. Reuse a scan only after
+matching the base, current inputs and scope. Otherwise inspect the relevant diff in memory,
+report the missing scan and its coverage limits, and leave the gate pending. A restriction on
+product code alone still allows an authorized local review artifact.
+
 ## Operating principles
 
 - **Write as an experienced backend engineer who can teach.** Unless the user specifies another audience,
@@ -44,8 +53,29 @@ Standalone design work does not require starting Harness.
 
 ## Workflow
 
-Adapt this workflow to the task. For a narrow edit, work from the existing design and check affected
-connections; do not restart discovery or require another outline approval.
+### Choose the smallest useful scope
+
+Use this page as the starting point. Open linked sections only for the applicable work below.
+For a narrow local task, apply the writing principles above and stop after the affected check.
+
+| Task | Start with | Expand only when needed |
+|---|---|---|
+| Wording only | Requested paragraph and protected terms, numbers and conditions | Nearby definitions for ambiguity or the relevant writing-style section for a style requirement |
+| One field or focused review | Affected row plus the authoritative declaration, requirement or call site | Related examples and diagrams if the meaning changes. Report location, trigger, impact, evidence and correction inline |
+| New design or substantive revision | Requirements, accepted decisions and affected baseline | Follow the workflow below for changed dependencies, contracts, diagrams and first delivery |
+
+For a unit mismatch, cite the exact row and work one boundary value through the actual
+comparison with each operand in its declared unit. Derive early or late behavior from the result.
+
+For any online edit or edit plan, including the first patch, use
+[annotation protection](references/delivery.md#protect-review-annotations). Recheck the affected
+blocks and thread anchors against the latest revision. On drift, rebase the content and preserve
+all threads. Use a revision precondition when available. Without it, reread immediately before
+writing, disclose the race and avoid any replacement that could lose edits.
+
+Reuse existing evidence and skip
+unrelated templates, reports and full-draft checklists. A narrow review that uncovers a wider
+contract conflict should flag its impact without expanding the authorized edit.
 
 For a new document or a requested conversion, resolve the destination early using
 [delivery.md](references/delivery.md). Default to Lark/Feishu when available; honor explicit output
@@ -122,9 +152,9 @@ document update is not prior approval. Routine wording edits and internal refact
 contracts do not need another decision. Standalone design/review still does not start Harness or authorize
 product edits. When invoked by Harness, return the proposal to the owning stage: development uses
 its existing design approval gate; a review-only task records the real decision in its review report.
-When Harness owns the task, use its `design-check` on proposed/actual code and include the scan in
-existing approval evidence. Inspect unsupported files and semantic limits; this supplements design
-review and does not authorize code edits or replace the actual user decision.
+When Harness owns the task and artifact writes are allowed, run `design-check` on proposed or
+actual code and include the scan in existing approval evidence. Inspect unsupported files and
+semantic limits. A scan cannot authorize code edits or replace the actual user decision.
 
 ### 2. Draft the overview and change scope first
 
@@ -200,12 +230,12 @@ Deliver new design documents as Lark/Feishu documents by default. Follow
 [delivery.md](references/delivery.md) for capability checks, publication boundaries, content readback,
 and a saved local `.md` fallback. Explicit user destinations and required Harness artifact contracts
 take precedence. Preserve existing documents' locations. Before editing an existing online document,
-check the affected comment anchors and follow
+guard the first write and later repairs against concurrent revisions and changed anchors. Follow
 [Protect review annotations](references/delivery.md#protect-review-annotations).
 Check diagrams using [diagram-checks.md](references/diagram-checks.md): report source generation,
 syntax checking and visual inspection separately. An unavailable renderer leaves an explicit verification
 gap; it does not authorize installation, GUI use or unrelated publication. Read back final affected content.
-In review mode, follow [review-output.md](references/review-output.md) for evidence-backed findings,
+For a full review, follow [review-output.md](references/review-output.md) for evidence-backed findings,
 severity and scope. Return findings instead of rewriting or publishing the document by default.
 
 Report what changed and any material unresolved issue. Keep the internal checklist and discarded outline

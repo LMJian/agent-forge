@@ -7,7 +7,7 @@
 先登记 background.md、background.xml、实际引用的 .mmd（无图时不登记），或 index.html。每种操作 start 绑定本次真实输入的 artifact_ids，首项为直接提交文件，其余是相关正文/图。文件哈希自动计算，不手填。
 
 ```json
-{"kind":"document","action":"start","artifact_ids":["xml","report","relations"]}
+{"kind":"document","action":"start","artifact_ids":["xml","report","relations"],"checks":["应当出现的关键结论短句","另一个关键原文片段"]}
 ```
 
 ```bash
@@ -24,7 +24,7 @@ kind 为 document/app/publish。start 保留唯一标签和 inflight；新应用
 
 ID 和 URL 必须来自该次成功调用的原始 JSON 中对应的字段。创建 app 的 receipt 只需 id，取自 `data.app.app_id`。直接发布成功时用 `data.url`，仅受理时记 submitted 并保留 `data.release_id`。查询同一应用和版本的 `+release-get` 时，只有 `data.status=finished` 才能用 `data.online_url` 确认发布成功。查询失败时保留待确认状态，不能据此重新发布。
 
-超时记 unknown，保留旧 ID/输入指纹。对账找到唯一对象后，result 可带 reconciled=true、reason 与 checks，引用实际 token 的 docs +fetch、已定位应用的 access-scope-get 或已知 release 的 release-get 回执，更新原尝试而不重新 create。仍需做后续 verify。明确失败使用实际失败 call_id；只有可靠对账证明未应用、写明 reason 才可 confirmed_not_applied=true 并重试一次。空搜索不证明未写入；同一 inflight 写入不能再次预留。脚本不自动重试、不删除对象、不改变权限。
+超时记 unknown，保留旧 ID/输入指纹。对账找到唯一对象后，result 可带 reconciled=true、reason 与 checks，引用实际 token 的 docs +fetch、已定位应用的 access-scope-get 或已知 release 的 release-get 回执，更新原尝试而不重新 create。仍需做后续 verify。明确失败使用实际失败 call_id；只有可靠对账证明未应用、写明 reason 才可 confirmed_not_applied=true 并重试一次。本地记录器只认可与原请求绑定的明确否定回执。对直接写入，要求响应 `ok=false`、`identity=user`、`data.status=rejected`、`data.applied=false` 且未返回已创建对象。发布状态对账时，无论成功还是失败，版本 ID 都须来自本次原始提交回执。超时后自行提供的旧版本不能用于对账。确认可以重发还要求最新同应用同版本的状态为 failed 且 applied=false。以上是本地判定条件，不能假设平台一定提供这些字段，更不能补造字段。无可靠否定回执时保留不确定性，不重发。空搜索不证明未写入；同一 inflight 写入不能再次预留。脚本不自动重试、不删除对象、不改变权限。
 
 ## 窄回读与可见范围
 
@@ -34,7 +34,7 @@ ID 和 URL 必须来自该次成功调用的原始 JSON 中对应的字段。创
 {"kind":"document","action":"verify","call_id":"真实回读调用ID","checks":["应当出现的关键结论短句","另一个关键原文片段"]}
 ```
 
-checks 是预先选定的验收锚，不能在失败后换成无关命中串。文本通过不代表画板已渲染，仍检查 warnings、资源块和实际返回的图结果；图失败应在正文和交付中说明。语义一致性与图内容需执行者核对，脚本不宣称自动证明。
+checks 在 start 时固定，应从提交的 XML 选择标题、关键结论等真实短句。verify 和对账必须提供相同列表并逐项命中，忽略标签、实体编码和空白差异。规范化正文不超过 1000 字时可省略 start 的 checks，此时按完整正文核验。同一目标和相同范围的后续回读冲突会使旧结果失效。旧操作缺少提交前约定时，人工对账，不能据此重复提交。文本通过不代表画板已渲染，仍检查 warnings、资源块和实际返回的图结果；图失败应在正文和交付中说明。语义一致性与图内容需执行者核对，脚本不宣称自动证明。
 
 应用创建后，用 +access-scope-get 查询该 app_id。以下以响应 data.scope="creator" 为合成示例；实际字段和值以本机 CLI 为准，先核对帮助和真实响应，不猜平台默认值：
 
@@ -42,6 +42,8 @@ checks 是预先选定的验收锚，不能在失败后换成无关命中串。�
 {"kind":"app","action":"verify","call_id":"真实权限读取调用ID","checks":["creator"],"visibility_locator":"data.scope"}
 ```
 
-脚本沿 visibility_locator 从原始 JSON 取值，并与 run.delivery.expected_visibility（默认 creator）比较。若 CLI 使用不同的创建者枚举，先根据已读官方命令说明记录对应的 expected_visibility 和依据；不能把全租户/指定成员值改称创建者范围。扩大受众必须取得独立授权，不执行 +access-scope-set 来消除差异。无法可靠映射时保留未确认，停止发布。
+仅使用同一应用、同一执行环境和身份的最新权限回执。新的冲突、失败、尚未完成或重叠的权限查询会阻止沿用旧结论。解决冲突后重新读取并 verify，通过后再预留发布，不自动扩大权限。
+
+脚本沿 visibility_locator 从原始 JSON 取值，并与 run.delivery.expected_visibility（默认 creator）比较。只接受 data 或 data.app 下的 scope、visibility、access_scope、visibility_scope 范围字段，多个值互相冲突或无法识别时暂停。若 CLI 使用不同的创建者枚举，先根据已读官方命令说明记录对应的 expected_visibility 和依据；不能把全租户/指定成员值改称创建者范围。扩大受众必须取得独立授权，不执行 +access-scope-set 来消除差异。无法可靠映射时保留未确认，停止发布。
 
 check 的 delivery_missing 分别报告未绑定的历史操作、输入版本变化、缺少成功调用/回读、权限未核验。正文、XML 或图更新后，旧成功回执不会证明当前版本已交付；保留旧操作历史，按用户对更新目标的授权另行处理，不能清空历史重复 create。

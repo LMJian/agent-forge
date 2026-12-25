@@ -71,7 +71,8 @@ class WorkflowScenarios(LedgerFixture):
         request = self.request_template
         reservation = state.prepare(self.root, self.run, request, probe=True)
         self.save()
-        (self.root / reservation["capture_stdout"]).write_text(json.dumps({"ok": True, "identity": "user", "data": {}}))
+        (self.root / reservation["capture_stdout"]).write_text(json.dumps({
+            "ok": True, "identity": "user", "data": {"document": {"content": "Fixture"}}}))
         (self.root / reservation["capture_stderr"]).write_text("")
         state.save(self.root / "update.json", {"sources": [{"id": "s1", "kind": "document", "locator": "fixture:doc", "scope": "outline"}]})
         result = self.invoke("finish", "--call-id", reservation["call_id"], "--stdout", reservation["capture_stdout"],
@@ -183,7 +184,9 @@ class WorkflowScenarios(LedgerFixture):
         for anchors in (["Review chose B"], "Review chose B", [" "]):
             with self.subTest(anchors=anchors), self.assertRaisesRegex(ValueError, "actual returned"):
                 operation(self.root, self.run, {**verify, "checks": anchors})
-        operation(self.root, self.run, {**verify, "checks": ["B chose Review"]})
+        with self.assertRaisesRegex(ValueError, "bound before"):
+            operation(self.root, self.run, {**verify, "checks": ["B chose Review"]})
+        self.verify_document()
         self.run["operations"]["document"][-1]["verification"]["revision"] = "9"
         self.assertTrue(any("revision" in issue for issue in delivery_checks(self.root, self.run)))
 
@@ -225,6 +228,35 @@ class WorkflowScenarios(LedgerFixture):
         with self.assertRaisesRegex(ValueError, "actual returned"):
             self.verify_document(text="Different contents")
 
+    def test_fetch_all_explicit_document_ids_must_agree(self):
+        self.document_ready()
+        for nested in (None, "fixture-doc"):
+            document = {"revision_id": 8, "content": "Review chose B"}
+            if nested:
+                document["document_id"] = nested
+            cid = self.request(["docs", "+fetch", "--doc", "fixture-doc", "--scope", "keyword"],
+                               {"ok": True, "identity": "user", "data": {
+                                   "document_id": "wrong-doc", "document": document}}, phase="delivery")
+            with self.assertRaisesRegex(ValueError, "another object"):
+                operation(self.root, self.run, {"kind": "document", "action": "verify",
+                                              "call_id": cid, "checks": ["Review chose B"]})
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                apply_updates(self.run, self.evidence, {"sources": [
+                    dict(id="s", kind="document", locator="fixture-doc", call_id=cid)]})
+        self.verify_document()
+
+    def test_readback_conflict_supersedes_an_earlier_document_verification(self):
+        self.document_ready()
+        self.verify_document()
+        self.request(["docs", "+fetch", "--doc", "fixture-doc", "--scope", "keyword", "--keyword", "other"],
+                     {"ok": True, "identity": "user", "data": {"document": {"content": "other"}}}, phase="delivery")
+        self.assertEqual([], delivery_checks(self.root, self.run))
+        with self.assertRaisesRegex(ValueError, "actual returned"):
+            self.verify_document(text="Delivery failed")
+        self.assertTrue(any("latest" in s for s in delivery_checks(self.root, self.run)))
+        self.verify_document()
+        self.assertEqual([], delivery_checks(self.root, self.run))
+
     def test_unknown_write_cannot_be_retried(self):
         self.document_ready()
         op = self.run["operations"]["document"][-1]
@@ -252,7 +284,8 @@ class WorkflowScenarios(LedgerFixture):
         state.clock(self.run, "pause", reason="collection finished")
         state.clock(self.run, "resume", phase="delivery")
         start = {"kind": "document", "action": "start", "artifact_ids": ["background.xml"]}
-        error = {"ok": False, "identity": "user", "error": "rejected"}
+        error = {"ok": False, "identity": "user", "error": "rejected",
+                 "data": {"status": "rejected", "applied": False}}
         create = ["docs", "+create", "--content", "@background.xml"]
         operation(self.root, self.run, start)
         first = self.request(create, error, phase="delivery", code=1)
@@ -300,6 +333,245 @@ class WorkflowScenarios(LedgerFixture):
             operation(self.root, self.run, start_publish)
         visibility_call["argv"][4] = "app_fixture"
         operation(self.root, self.run, start_publish)
+
+    def test_visibility_conflict_invalidates_an_inflight_publication_until_reverified(self):
+        self.prepare_publish()
+        verify = dict(kind="app", action="verify", checks=["creator"], visibility_locator="data.scope")
+        original = self.run["calls"][-1]["id"]
+        publish = ["apps", "+html-publish", "--app-id", "app_fixture", "--path", "index.html"]
+        def scope(app, value):
+            return self.request(["apps", "+access-scope-get", "--app-id", app],
+                                {"ok": True, "identity": "user", "data": {"scope": value, "name": "creator"}},
+                                phase="delivery")
+        scope("app_unrelated", "tenant")
+        self.assertEqual([], delivery_checks(self.root, self.run))
+        rejected = scope("app_fixture", "tenant")
+        for params in (dict(call_id=rejected, checks=["tenant"]), dict(call_id=original),
+                       dict(call_id=rejected, visibility_locator="data.name")):
+            with self.assertRaises(ValueError):
+                operation(self.root, self.run, {**verify, **params})
+        with self.assertRaisesRegex(ValueError, "visibility"):
+            self.request(publish, {}, phase="delivery")
+        self.assertTrue(delivery_checks(self.root, self.run))
+        fresh = scope("app_fixture", "creator")
+        operation(self.root, self.run, {**verify, "call_id": fresh})
+        self.assertFalse(delivery_checks(self.root, self.run))
+        self.request(publish, {"ok": True, "identity": "user", "data": {"url": "example"}}, phase="delivery")
+
+    def test_competing_scope_fields_and_wrong_nested_app_fail_verification(self):
+        self.prepare_publish()
+        command = ["apps", "+access-scope-get", "--app-id", "app_fixture"]
+        for data in [dict(visibility="tenant", app=dict(scope="creator")),
+                     dict(scope="creator", visibility="tenant", app=dict(scope="creator")),
+                     dict(app=dict(scope="creator", app_id="app_other"))]:
+            cid = self.request(command, {"ok": True, "identity": "user", "data": data}, phase="delivery")
+            with self.assertRaises(ValueError):
+                operation(self.root, self.run, dict(kind="app", action="verify", call_id=cid, checks=["creator"],
+                                                   visibility_locator="data.app.scope"))
+            self.assertTrue(delivery_checks(self.root, self.run))
+
+    def test_failed_visibility_check_or_changed_context_cannot_inherit_previous_authorization(self):
+        self.prepare_publish()
+        args = ["apps", "+html-publish", "--app-id", "app_fixture", "--path", "index.html"]
+        self.request_template["execution_context"] = dict(self.request_template["execution_context"], account="new")
+        with self.assertRaisesRegex(ValueError, "context"):
+            self.request(args, {}, phase="delivery")
+        del self.request_template["execution_context"]["account"]
+        self.request(["apps", "+access-scope-get", "--app-id", "app_fixture"],
+                     {"ok": False, "identity": "user"}, phase="delivery", code=1)
+        with self.assertRaisesRegex(ValueError, "visibility"):
+            self.request(args, {}, phase="delivery")
+
+    def ready_for_create(self, *, anchors=None):
+        self.probe_with_helper()
+        self.report("<document><h1>Decision</h1><p>A &amp; B</p></document>", "background.xml")
+        self.run["delivery"].update(document=True, read_only=False)
+        state.clock(self.run, "pause", reason="done")
+        state.clock(self.run, "resume", phase="delivery")
+        start = dict(kind="document", action="start", artifact_ids=["background.xml"], checks=anchors)
+        operation(self.root, self.run, start)
+        return start
+
+    def test_timeout_and_empty_search_never_authorize_another_create(self):
+        start = self.ready_for_create()
+        cid = self.request(["docs", "+create", "--content", "@background.xml"],
+                           {"ok": False, "identity": "user", "error": "timeout"}, phase="delivery", code=1)
+        outcome = operation(self.root, self.run, dict(kind="document", action="result", call_id=cid,
+                            status="failed", reason="timeout", confirmed_not_applied=True))
+        self.assertEqual("unknown", outcome["status"])
+        self.assertFalse(outcome["confirmed_not_applied"])
+        self.request(["docs", "+search", "--query", "existing"], {"ok": True, "identity": "user", "data": {"items": []}},
+                     phase="delivery", probe=True)
+        with self.assertRaisesRegex(ValueError, "reconcile"):
+            operation(self.root, self.run, start)
+        self.run["operations"]["document"][0].update(status="failed", confirmed_not_applied=True)
+        with self.assertRaisesRegex(ValueError, "reconcile"):
+            operation(self.root, self.run, start)
+
+    def test_prebound_document_checks_require_all_submitted_anchors_in_readback(self):
+        with self.assertRaisesRegex(ValueError, "submitted document"):
+            self.ready_for_create(anchors=["unrelated"])
+        start = dict(kind="document", action="start", artifact_ids=["background.xml"], checks=["Decision", "A & B"])
+        operation(self.root, self.run, start)
+        url = "https://example.invalid/page"
+        cid = self.request(["docs", "+create", "--content", "@background.xml"],
+                           {"ok": True, "identity": "user", "data": {"document_id": "doc", "url": url}}, phase="delivery")
+        operation(self.root, self.run, dict(kind="document", action="result", call_id=cid, status="succeeded",
+                                          receipt=dict(id="doc", url=url)))
+        def verify(text, anchors):
+            cid = self.request(["docs", "+fetch", "--doc", "doc", "--scope", "keyword"],
+                               {"ok": True, "identity": "user", "data": {"document": {"content": text, "revision_id": 4}}},
+                               phase="delivery")
+            return operation(self.root, self.run, dict(kind="document", action="verify", call_id=cid, checks=anchors))
+        for text, anchors in [("Delivery failed", ["Delivery failed"]), ("Decision", ["Decision"]), ("Decision", start["checks"])]:
+            with self.assertRaises(ValueError):
+                verify(text, anchors)
+        self.assertEqual("4", verify("<p>Decision</p> A  &amp; B", start["checks"])["verification"]["revision"])
+
+    def test_runtime_needs_separate_observation_and_matching_trace(self):
+        cid = self.request(["docs", "+search", "--query", "Empty"],
+                           {"ok": True, "identity": "user", "data": {"items": []}}, probe=True)
+        source = dict(id="r", kind="runtime", call_id=cid, provenance="direct", locator="trace1",
+                      environment="fixture", deployment_revision="rev", trace_locator="trace1")
+        for kind in ["runtime", "document", "message"]:
+            with self.assertRaises(ValueError):
+                apply_updates(self.run, self.evidence, {"sources": [{**source, "kind": kind}]}, root=self.root)
+        raw = self.run["calls"][0]["stdout"]["path"]
+        runtime = dict(id="r", kind="runtime", cache=raw)
+        with self.assertRaises(ValueError):
+            apply_updates(self.run, self.evidence, {"sources": [runtime]}, root=self.root)
+        runtime["cache"] = "observation.json"
+        state.save(self.root / runtime["cache"], dict(environment="fixture", deployment_revision="v1",
+                   trace_locator="trace1", observed_at=self.run["calls"][0]["finished_at"], observation="handler ACK"))
+        batch = dict(sources=[runtime], claims=[dict(id="c1", text="handler ACK", status="operating", current=True,
+                     support=[dict(source_id="r", kind="runtime", locator="trace1")])],
+                     questions=[dict(id="q1", text="Handler?", requires=["runtime"], status="answered", claim_ids=["c1"], gaps=[])])
+        observed = json.loads((self.root / runtime["cache"]).read_text())
+        for field, invalid in (("environment", " "), ("observation", ""), ("observed_at", "2999-01-01T00:00:00Z"),
+                               ("observed_at", "2025-04-01"), ("trace_locator", "")):
+            state.save(self.root / runtime["cache"], {**observed, field: invalid})
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                apply_updates(self.run, self.evidence, batch, root=self.root)
+        state.save(self.root / runtime["cache"], observed)
+        apply_updates(self.run, self.evidence, batch, root=self.root)
+        self.report("handler ACK [trace1]")
+        self.assertTrue(assess(self.root, self.run, self.evidence, checks.validate)["delivery_complete"])
+        self.evidence["sources"][0]["environment"] = "prod"
+        self.assertFalse(assess(self.root, self.run, self.evidence, checks.validate)["delivery_complete"])
+
+    def test_unrelated_capture_and_wrong_document_id_are_rejected(self):
+        self.probe_with_helper()
+        old = self.run["calls"][0]
+        reserved = state.prepare(self.root, self.run, self.request_template)
+        for stream in ("stdout", "stderr"):
+            paths = {s: reserved["capture_" + s] for s in ("stdout", "stderr")}
+            paths[stream] = old[stream]["path"]
+            with self.assertRaisesRegex(ValueError, "reserved"):
+                state.finish(self.root, self.run, reserved["call_id"], exit_code=0, **paths)
+        self.complete(reserved, {"ok": True, "identity": "user", "data": {
+            "document": {"content": "fixture", "document_id": "another-document"}}})
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            apply_updates(self.run, self.evidence, {"sources": [
+                dict(id="s", kind="document", locator="wrong", call_id=reserved["call_id"])]})
+
+    def test_unfinished_page_needs_explicit_target_or_same_query_continuation(self):
+        def page(query, *tokens, more=False, probe=False):
+            data = dict(items=[], has_more=more, page_token="p2" if more else "")
+            return self.request(["im", "+messages-search", "--query", query, *tokens],
+                                {"ok": True, "identity": "user", "data": data}, probe=probe)
+        first = page("atlas", more=True, probe=True)
+        row = dict(status="examined", reason="decision window", call_ids=[first])
+        self.run["coverage"]["messages"] = row
+        self.assertIn("messages", collection_coverage(self.run)["gaps"])
+        row.update(scope_limit="user requested first page only")
+        self.assertTrue(collection_coverage(self.run)["complete"])
+        self.run["coverage_scope"] = "full"
+        self.assertIn("messages", collection_coverage(self.run)["gaps"])
+        row["call_ids"].append(page("other", "--page-token", "p2"))
+        self.assertIn("messages", collection_coverage(self.run)["gaps"])
+        tail = page("atlas", "--page-token=p2")
+        row["call_ids"] = [tail]
+        self.assertIn("messages", collection_coverage(self.run)["gaps"])
+        row["call_ids"] = [first, tail]
+        self.assertNotIn("messages", collection_coverage(self.run)["gaps"])
+
+    def test_discovery_results_do_not_establish_document_facts_or_full_read(self):
+        for data in ({"items": [{"document_id": "other", "title": "Index only"}]}, {"results": [], "total": 0}):
+            cid = self.request(["docs", "+search", "--query", "Atlas"],
+                               {"ok": True, "identity": "user", "data": data}, probe=True)
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                apply_updates(self.run, self.evidence, dict(sources=[dict(id="s", kind="document", scope="full",
+                              locator="https://example.invalid/docx/another", call_id=cid)]))
+        cid = self.probe_with_helper()
+        for scope, target in (("full", "fixture-doc"), ("outline", "another")):
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                apply_updates(self.run, self.evidence, dict(sources=[dict(id="s", kind="document", scope=scope,
+                              locator="https://example.invalid/docx/" + target, call_id=cid)]))
+
+    def test_drive_inspect_is_a_locator_and_not_document_content(self):
+        cid = self.request(["drive", "+inspect", "--url", "https://example.invalid/docx/a"],
+                           {"ok": True, "identity": "user", "data": {"obj_type": "docx", "obj_token": "a"}},
+                           probe=True)
+        source = dict(id="s", kind="document", scope="full", locator="https://example.invalid/docx/a")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            apply_updates(self.run, self.evidence, dict(sources=[dict(source, call_id=cid)]))
+        fetched = self.request(["docs", "+fetch", "--doc", "a", "--scope", "section"],
+                               {"ok": True, "identity": "user", "data": {
+                                   "document": {"document_id": "a", "content": "selected B"}}}, probe=True)
+        apply_updates(self.run, self.evidence, dict(sources=[dict(source, scope="section", call_id=fetched)]))
+        self.assertEqual(fetched, self.evidence["sources"][0]["call_id"])
+
+    def test_publish_retry_refuses_wrong_app_and_superseded_release_failure(self):
+        self.prepare_publish()
+        publish = ["apps", "+html-publish", "--app-id", "app_fixture", "--path", "index.html"]
+        cid = self.request(publish, {"ok": True, "identity": "user", "data": {"release_id": "r1"}}, phase="delivery")
+        operation(self.root, self.run, dict(kind="publish", action="result", status="submitted", call_id=cid,
+                                         receipt=dict(release_id="r1")))
+        def lookup(app, status):
+            return self.request(["apps", "+release-get", "--app-id", "app_fixture", "--release-id", "r1"],
+                                {"ok": True, "identity": "user", "data": dict(
+                                    app_id=app, release_id="r1", status=status, applied=status == "finished")},
+                                phase="delivery")
+        failed = dict(kind="publish", action="result", status="failed", reason="rejected", confirmed_not_applied=True)
+        with self.assertRaisesRegex(ValueError, "another object"):
+            operation(self.root, self.run, dict(failed, call_id=lookup("app_other", "failed")))
+        operation(self.root, self.run, dict(failed, call_id=lookup("app_fixture", "failed")))
+        retry = dict(kind="publish", action="start", artifact_ids=["index.html"])
+        operation(self.root, copy.deepcopy(self.run), retry)
+        lookup("app_fixture", "finished")
+        with self.assertRaisesRegex(ValueError, "latest"):
+            operation(self.root, self.run, retry)
+
+    def test_unknown_publish_cannot_borrow_failure_from_older_release(self):
+        self.prepare_publish()
+        cid = self.request(["apps", "+html-publish", "--app-id", "app_fixture", "--path", "index.html"],
+                           {"ok": False, "identity": "user", "error": "timeout"}, phase="delivery", code=1)
+        result = dict(kind="publish", action="result", receipt=dict(release_id="old"))
+        operation(self.root, self.run, dict(result, call_id=cid, status="unknown"))
+        lookup = self.request(["apps", "+release-get", "--app-id", "app_fixture", "--release-id", "old"],
+                              {"ok": True, "identity": "user", "data": {"status": "failed", "applied": False}},
+                              phase="delivery", probe=True)
+        with self.assertRaisesRegex(ValueError, "original publish release ID"):
+            operation(self.root, self.run, dict(result, call_id=lookup, status="failed", reconciled=True,
+                                              reason="rejected", confirmed_not_applied=True))
+
+    def test_unknown_publish_cannot_borrow_finished_status_from_older_release(self):
+        self.prepare_publish()
+        cid = self.request(["apps", "+html-publish", "--app-id", "app_fixture", "--path", "index.html"],
+                           {"ok": False, "identity": "user", "error": "timeout"}, phase="delivery", code=1)
+        result = dict(kind="publish", action="result")
+        saved = operation(self.root, self.run, dict(result, call_id=cid, status="unknown", receipt=dict(release_id="old")))
+        self.assertNotIn("release_id", saved["receipt"])
+        url = "https://example.invalid/old"
+        query = self.request(["apps", "+release-get", "--app-id", "app_fixture", "--release-id", "old"],
+                             {"ok": True, "identity": "user", "data": {
+                                 "release_id": "old", "status": "finished", "online_url": url}},
+                             phase="delivery", probe=True)
+        with self.assertRaisesRegex(ValueError, "original publish release ID"):
+            operation(self.root, self.run, dict(result, call_id=query, status="succeeded", reconciled=True,
+                                              reason="found previous URL", checks=["finished"],
+                                              receipt=dict(release_id="old", url=url)))
+        self.assertEqual("unknown", self.run["operations"]["publish"][0]["status"])
 
     def test_publish_uses_the_returned_page_url(self):
         self.prepare_publish()

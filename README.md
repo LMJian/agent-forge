@@ -38,14 +38,14 @@ DeepSeek Harness 默认从 `~/.agents/skills/` 读取用户 Skill，并支持以
 - **用户级规则**：`codex-agent-rules/AGENTS.md` 同步到 `~/.agents/AGENTS.md`，由 DeepSeek Harness 的用户级指令链在会话开始时读取（`~/.dsh/AGENTS.md` 优先）。
 - **宿主差异**：工具名、审批、恢复、委派和 worktree 的对应关系见 [DeepSeek Harness 宿主映射](harness-devflow/references/dsh-host.md)。
 
-一键同步（备份后覆盖，`--check` 只比较不写）：
+一键同步会备份并更新 Skill，个人规则冲突时停止。先用 `--check` 做只读比较。
 
 ```bash
 ./scripts/sync-deepseek.sh --check
 ./scripts/sync-deepseek.sh
 ```
 
-同步和检查只处理当前清单中的文件。已从清单移除的 Skill 如果曾复制到本机，可在宿主中单独卸载。
+规则合并与显式替换方式见[规则安装](codex-agent-rules/README.md)。同步和检查只处理当前清单中的文件。已从清单移除的 Skill 如果曾复制到本机，可在宿主中单独卸载。
 
 本地目录安装会链接回本仓库；插件和 Skill 正文在重启 DeepSeek Harness 或新开会话后按新版加载。
 

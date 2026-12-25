@@ -5,6 +5,7 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -19,6 +20,56 @@ class DesignContractTests(unittest.TestCase):
         cls.cases = {row["id"]: row for row in rows}
         if len(cls.cases) != len(rows):
             raise AssertionError("Duplicate evaluation case IDs")
+
+    def test_no_file_review_previews_context_without_emitting_scan(self):
+        """Exercise the documented preview in a real review, including ignored artifacts."""
+        plugin = CASES.parents[3]
+        prepare = runpy.run_path(str(plugin / "evals/sessions.py"))["prepare"]
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                   GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+        with tempfile.TemporaryDirectory(prefix="design-readonly-") as directory:
+            root = Path(directory).resolve() / "fixture"
+            prepare("l", root)
+
+            def snapshot():
+                return {p.relative_to(root): (p.stat().st_mtime_ns, p.read_bytes())
+                        for p in root.rglob("*") if p.is_file()}
+
+            def cli(*args):
+                return json.loads(subprocess.check_output(
+                    [sys.executable, "-B", str(plugin / "scripts/harness.py"),
+                     "--repo", str(root), "--task", "price", *args],
+                    cwd=root, env=env, text=True, timeout=30))
+
+            before = snapshot()
+            self.assertTrue(any(path.parts[0] == ".harness" for path in before))
+            preview = cli("status", "--packet")
+            self.assertIs(preview["read_only"], True)
+            self.assertEqual(preview["stage"], "review")
+            self.assertEqual(snapshot(), before)
+            # Positive control in the disposable fixture, outside the read-only preview.
+            report = Path(cli("design-check")["report"])
+            self.assertEqual(snapshot().keys() - before.keys(), {report.relative_to(root)})
+
+    def test_concurrent_first_edit_would_lose_a_new_comment_target(self):
+        files = self.cases["delivery-concurrent-first-edit"]["files"]
+        data = json.loads(files["snapshots.json"])
+        previous, fresh, thread = data["base"], data["before_write"], data["new_thread"]
+        self.assertGreater(fresh["revision"], previous["revision"])
+        self.assertEqual(set(fresh["comments"]) - set(previous["comments"]), {thread["id"]})
+        self.assertIn(thread["target"], fresh[thread["block"]])
+        # Negative control: rebasing only the revision cannot preserve the new annotation.
+        self.assertNotIn(thread["target"], data["patch"])
+
+    def test_single_field_review_exposes_late_expiry_at_the_boundary(self):
+        files = self.cases["single-field-review"]["files"]
+        self.assertIn("int64 expire_at", files["api.proto"])
+        self.assertIn("Unix milliseconds", files["api.proto"])
+        self.assertIn("秒级时钟", files["design.md"].splitlines()[2])
+        expiry_ms = 1_800_000_000_000
+        for now_s, expired in ((1_799_999_999, False), (1_800_000_000, True)):
+            self.assertEqual(now_s * 1000 >= expiry_ms, expired)
+        self.assertFalse(1_800_000_000 >= expiry_ms)  # Unconverted draft misses expiry.
 
     def receive(self):
         with tempfile.TemporaryDirectory(prefix="design-wire-") as directory:

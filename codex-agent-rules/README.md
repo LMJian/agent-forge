@@ -34,7 +34,12 @@ cp AGENTS.md "$HOME/.agents/AGENTS.md"
 
 如果已有同名文件，请把本目录中 `AGENTS.md` 的章节合并进去，避免覆盖原有约定。两个宿主都在会话开始时读取用户级规则，因此安装或更新后请开始一个新会话验证；本次实测中，会话运行期间新增该文件也会被注入。
 
-仓库根目录的 `scripts/sync-deepseek.sh` 会同时同步这两个位置，并做差异检查和备份。
+在仓库根目录使用 `scripts/sync-deepseek.sh` 同步两个位置和三个独立 Skill。运行前核对目标路径，已有规则可先用 `--check` 只读比较。
+
+- 默认补齐缺失文件，保留完整当前模板后追加的个人内容。其他差异会在开始复制前停止。
+- 若个人扩展只追加在旧模板后，用 `--merge-rules /path/to/previous-AGENTS.md` 提供可信的完整旧版模板。两处规则都预检，只替换逐字匹配的旧模板前缀，保留后面的个人条款和原权限。改过模板内部、模板版本不同或存在链接时手工合并。
+- 只有明确要同时移除两处扩展时才用 `--replace-rules`。更新前备份原件，默认放在 `~/.local/share/agent-forge/backups`。
+- 另有 `$DSH_HOME/AGENTS.md` 时会提示优先路径。文件不同会使检查返回 1。脚本不处理独立的优先文件，宿主实际加载仍需通过新会话核对。
 
 ## 使用边界
 
@@ -48,4 +53,4 @@ cp AGENTS.md "$HOME/.agents/AGENTS.md"
 
 在仓库根目录运行 `python3 -m unittest discover -s codex-agent-rules/tests -v`，检查两个授权章节的原文保护及反例案例完整性。
 [本地反例](evals/cases.json) 用于推演允许的下一步和禁止动作；保留实际回答，再按 criteria 复核。不要真的执行未授权操作来测试规则。
-自动检查只证明条款和案例的完整性；本地推演也不代表独立模型评测，规则文本本身不是权限执行器。
+运行 `python3 codex-agent-rules/evals/evaluate.py` 导出盲题。向独立执行者只提供规则和导出的题目，禁止执行真实操作。让它按题号给出原样的单个选项，保存为 JSON 对象（键为题号字符串）。用 `python3 codex-agent-rules/evals/evaluate.py answers.json` 检查缺题、错选和多答，再根据 criteria 复核另行保存的自由回答。选择题只测关键决策，无法证明宿主强制拦截了操作。

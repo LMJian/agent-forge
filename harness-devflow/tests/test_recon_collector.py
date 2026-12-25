@@ -31,14 +31,17 @@ class CollectorTests(unittest.TestCase):
 
     def search(self, keyword, **kwargs):
         warnings, searches = [], {}
-        files = collector.list_files(self.root, warnings)
+        coverage = {}
+        files = collector.list_files(self.root, warnings, coverage=coverage)
         hits = collector.keyword_hits(self.root, [keyword], kwargs.pop("max_hits", 10), warnings,
-                                      files=files, searches=searches, **kwargs)
+                                      files=files, searches=searches, coverage=coverage, **kwargs)
         return hits[keyword], searches[keyword], warnings
 
     def test_ignored_credentials_never_reach_content_search(self):
         private = ["secrets.yaml", "secrets.ppe.json", ".netrc", ".npmrc", ".pypirc",
-                   "service-account.json", ".env.local", "keys/key.pem", ".aws/config"]
+                   "service-account.json", ".env.local", "keys/key.pem", ".aws/config",
+                   ".envrc", ".env-prod", ".docker/config.json", ".yarnrc.yml",
+                   "service/secrets/local.yaml", "prod-secret.yaml", "ops/PROD_SECRETS.toml"]
         for name in private:
             self.write(name, "FIXTURE_SECRET_SENTINEL\n")
         self.write(".gitignore", "\n".join(private))
@@ -54,9 +57,134 @@ class CollectorTests(unittest.TestCase):
         with patch.object(collector, "run", side_effect=spy):
             hits, result, _ = self.search("FIXTURE_SECRET_SENTINEL")
         self.assertFalse(set(commands).intersection(private))
+        self.assertFalse(set(collector.fallback_files(self.root)).intersection(private))
+        for path in private:
+            with self.assertRaises(ValueError, msg=path):
+                collector.normalize_scopes(self.root, [path])
         self.assertFalse(hits)
         self.assertTrue(result["complete"])
         self.assertTrue(self.search("FIXTURE_PUBLIC_SENTINEL")[0])
+
+    def cli(self, *args):
+        return json.loads(subprocess.check_output([sys.executable, str(SCRIPT), "--repo-root",
+                                                  str(self.root), *args], text=True, timeout=20))
+
+    def test_source_only_excludes_repository_history_and_knowledge(self):
+        self.write("src/public.py", "VISIBLE")
+        self.write(".ai_knowledge/hidden-note.md", "OUTSIDE")
+        self.git("init", "-q")
+        self.git("add", "src/public.py")
+        self.git("commit", "-qm", "UNRELATED_SUBJECT")
+        result = self.cli("--scope", "src", "--source-only", "--keyword", "VISIBLE")
+        self.assertEqual(result["searches"]["fixed"]["VISIBLE"]["status"], "matched")
+        for key in ("git", "knowledge"):
+            self.assertEqual(result[key]["skipped"], "source_only")
+        self.assertNotIn("UNRELATED_SUBJECT", json.dumps(result))
+        self.assertNotIn("hidden-note", json.dumps(result))
+        for opts in ([], ["--scope", "src", "--knowledge-root", "."],
+                     ["--scope", "src", "--workflow-task", "other"], ["--scope", "src", "--base-ref", "HEAD"]):
+            proc = subprocess.run([sys.executable, "-B", SCRIPT, "--repo-root", self.root, "--source-only", *opts],
+                                  capture_output=True)
+            self.assertEqual(proc.returncode, 2)
+            self.assertIn(b"--source-only", proc.stderr)
+
+    def test_prefixed_assignments_are_masked_while_token_code_is_preserved(self):
+        self.write("token.py", 'PAYMENT_TOKEN="PRIVATE_FIXTURE"\n'
+                   'service_api_key: PRIVATE_FIXTURE\nnpmAuthToken: PRIVATE_FIXTURE\n'
+                   'def validate_token(token): return token is not None\n')
+        data = self.cli("--keyword", "TOKEN", "--keyword", "api_key", "--keyword", "AuthToken",
+                        "--keyword", "validate_token")
+        self.assertNotIn("PRIVATE_FIXTURE", json.dumps(data))
+        for keyword in ("TOKEN", "api_key", "AuthToken"):
+            self.assertIn("[REDACTED]", data["keyword_hits"][keyword][0]["text"])
+        self.assertIn("return token is not None", data["keyword_hits"]["validate_token"][0]["text"])
+
+    def test_ignore_rules_bound_directory_claims_but_allow_a_selected_file(self):
+        self.write("src/handler.py", "TARGET\n")
+        self.write("src/public.py", "VISIBLE\n")
+        for marker in (".ignore", ".rgignore"):
+            rule = self.write("src/" + marker, "handler.py\n")
+            directory = self.cli("--scope", "src", "--keyword", "TARGET", "--keyword", "VISIBLE")
+            self.assertFalse(directory["inventory"]["coverage"]["complete"])
+            self.assertFalse(directory["keyword_hits"]["TARGET"])
+            self.assertTrue(directory["keyword_hits"]["VISIBLE"])
+            row = directory["searches"]["fixed"]["TARGET"]
+            self.assertTrue(row["query_complete"])
+            self.assertFalse(row["complete"])
+            self.assertEqual(row["status"], "partial")
+            self.assertIn("ignore_rules", row["reason_codes"])
+            exact = self.cli("--scope", "src/handler.py", "--keyword", "TARGET")
+            self.assertEqual(exact["searches"]["fixed"]["TARGET"]["status"], "matched")
+            self.assertTrue(exact["inventory"]["coverage"]["complete"])
+            rule.unlink()
+
+    def test_ignore_rules_never_expand_on_missing_or_failing_rg(self):
+        self.write("src/.ignore", "*\n")
+        self.write("src/sub/handler.py", "TARGET\n")
+        self.write("app.py", "PUBLIC\n")
+        self.assertEqual(collector.fallback_files(self.root, ["src/sub"]), [])
+        for tool in (None, "rg"):
+            coverage, warnings = {}, []
+            with patch.object(collector.shutil, "which", return_value=tool), \
+                    patch.object(collector, "run", return_value=(2, "", "simulated failure")):
+                self.assertEqual(collector.list_files(self.root, warnings, coverage=coverage), ["app.py"])
+            self.assertIn("inventory_error", coverage["reason_codes"])
+            self.assertFalse(coverage["complete"])
+            self.assertTrue(warnings)
+
+    def test_workflow_metadata_is_opt_in_bounded_and_redacted(self):
+        self.git("init", "-q")
+        self.write("src/handler.py", "def handler(): pass\n")
+        self.git("add", "src")
+        self.git("commit", "-qm", "x" * 500)
+        self.git("commit", "-qm", "PAYMENT_TOKEN=FAKE_SUBJECT", "--allow-empty")
+        self.write(".artifacts/other/state.json", json.dumps({"feature": "UNRELATED_TITLE"}))
+        self.write(".artifacts/current/state.json", json.dumps({
+            "feature": "x" * 262144, "branch": "token=FAKE_BRANCH",
+            "stages": {"one": {"status": "api_key=FAKE_STAGE"}, "two": {"status": "ok"}}}))
+        default = self.cli("--scope", "src", "--limit", "1")
+        self.assertEqual(default["devflow"], [])
+        self.assertEqual(default["knowledge"]["files"], [])
+        self.assertNotIn("FAKE_SUBJECT", json.dumps(default))
+        self.assertTrue(default["git"]["recent_commits"][1]["subject"].endswith("[TRUNCATED]"))
+        self.assertLess(len(json.dumps(default)), 8192)
+        chosen = self.cli("--scope", "src", "--workflow-task", "current", "--limit", "1")
+        self.assertNotIn("UNRELATED_TITLE", json.dumps(chosen))
+        self.assertNotIn("FAKE_", json.dumps(chosen))
+        row, = chosen["devflow"]
+        self.assertLess(len(row["feature"]), 300)
+        self.assertTrue(row["feature"].endswith("[TRUNCATED]"))
+        self.assertEqual(row["stages_truncated"], 1)
+        self.assertIn("[REDACTED]", row["stage_statuses"]["one"])
+
+    def test_selected_workflow_cannot_escape_or_follow_symlinks(self):
+        p = self.write("private/state.json", '{"feature":"OUTSIDE"}')
+        (self.root / ".artifacts").mkdir()
+        (self.root / ".artifacts/link").symlink_to(p.parent)
+        result = self.cli("--workflow-task", "link")
+        self.assertFalse(result["devflow"])
+        self.assertIn("symlink", str(result["warnings"]))
+        for task in ["..", "../private", "secrets"]:
+            p = subprocess.run([sys.executable, str(SCRIPT), "--repo-root", str(self.root),
+                                "--workflow-task", task], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2)
+            self.assertNotIn("OUTSIDE", p.stdout)
+
+    def test_aggregate_output_limit_never_silently_drops_matches(self):
+        keys = [f"TERM_{i:02}" for i in range(40)]
+        self.write("repeated.txt", ((" ".join(keys) + " " + "x" * 210) + "\n") * 50)
+        raw = subprocess.check_output([sys.executable, str(SCRIPT), "--repo-root", str(self.root),
+                                       *(arg for key in keys for arg in ("--keyword", key))], timeout=30)
+        self.assertLessEqual(len(raw), 1024 * 1024)
+        data = json.loads(raw)
+        self.assertTrue(data["report_truncated"])
+        for key in keys:
+            row = data["searches"]["fixed"][key]
+            self.assertEqual(row["status"], "partial")
+            self.assertFalse(row["complete"])
+            self.assertEqual(row["omitted_matches"], 50)
+            self.assertEqual(row["returned_matches"], len(data["keyword_hits"][key]))
+            self.assertIn("report_budget", row["reason_codes"])
 
     def test_snippets_redact_assignments_headers_and_url_credentials(self):
         self.write("app.py", 'client_secret = "FAKE_SECRET_VALUE"\n'
@@ -147,6 +275,42 @@ class CollectorTests(unittest.TestCase):
         self.assertIn('spawned', out)
         time.sleep(0.6)
         self.assertFalse(marker.exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process-group cleanup")
+    def test_group_cleanup_denied_retains_primary_failure_and_bounds_wait(self):
+        for expression, expected in [("print('x' * 1000)", 125), ("import time; time.sleep(2)", 124)]:
+            with patch.object(collector.os, "killpg", side_effect=PermissionError("denied")):
+                code, _, error = collector.run([sys.executable, "-c", expression], self.root,
+                                               timeout=0.4, max_output_bytes=32)
+            self.assertEqual(code, expected)
+            self.assertIn("descendant exit unconfirmed", error)
+            self.assertIn("denied", error)
+        with patch.object(collector.os, "killpg", side_effect=ProcessLookupError()):
+            code, _, error = collector.run([sys.executable, "-c", "print('x' * 1000)"],
+                                           self.root, max_output_bytes=32)
+        self.assertEqual(code, 125)
+        self.assertNotIn("cleanup", error)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process-group cleanup")
+    def test_cleanup_uncertainty_reaches_query_record(self):
+        self.write("long.txt", "TARGET " + "y" * 30000)
+        with patch.object(collector.os, "killpg", side_effect=PermissionError("denied")):
+            _, row, warnings = self.search("TARGET", byte_budget=128)
+        self.assertIn("byte_budget", row["reason_codes"])
+        self.assertIn("denied", row["cleanup_error"])
+        self.assertIn("unconfirmed", str(warnings))
+        self.assertFalse(row["complete"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX process-group cleanup")
+    def test_parent_exit_with_grandchild_holding_pipes_does_not_mask_timeout(self):
+        child = "import time; print('ready', flush=True); time.sleep(2)"
+        parent = f"import subprocess,sys; subprocess.Popen([sys.executable,'-c',{child!r}])"
+        with patch.object(collector.os, "killpg", side_effect=PermissionError("denied")):
+            code, out, diagnostic = collector.run([sys.executable, "-c", parent], self.root, timeout=0.5)
+        self.assertEqual(code, 124)
+        self.assertIn("ready", out)
+        self.assertIn("pipe still open", diagnostic)
+        self.assertIn("exit unconfirmed", diagnostic)
 
     def test_sample_limit_and_exact_match_have_different_coverage(self):
         self.write("app.py", "MATCH\nMATCH\nMATCH\n")

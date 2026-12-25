@@ -7,6 +7,7 @@ import argparse
 import collections
 import datetime as dt
 import io
+from itertools import islice
 import json
 import math
 import os
@@ -40,7 +41,12 @@ SKIP_DIRS = {
     "__pycache__",
 }
 SENSITIVE_PART_RE = re.compile(
-    r"(^|/)(\.env(?:\.[^/]*)?|[^/]*\.env(?:\.[^/]*)?|[^/]*credential[^/]*|[^/]*private[_-]?key[^/]*|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.[^/]*)?|[^/]*token[_-]?dump[^/]*|tokens?\.(?:json|txt)|[^/]*\.(?:pem|key|p12|pfx)|\.(?:netrc|npmrc|pypirc)|\.ssh|\.aws|secrets?(?:[._-][^/]*)?\.(?:json|ya?ml|toml|ini|txt)|service[-_]account(?:[._-][^/]*)?\.json)($|/)",
+    r"(^|/)(\.env[^/]*|[^/]*\.env(?:\.[^/]*)?|[^/]*credential[^/]*|[^/]*private[_-]?key[^/]*|"
+    r"id_(?:rsa|dsa|ecdsa|ed25519)(?:\.[^/]*)?|[^/]*token[_-]?dump[^/]*|tokens?\.(?:json|txt)|"
+    r"[^/]*\.(?:pem|key|p12|pfx)|\.(?:netrc|npmrc|pypirc|yarnrc(?:\.ya?ml)?)|\.ssh|\.aws|"
+    r"\.docker/config\.json(?:\.[^/]*)?|\.?secrets?|"
+    r"(?:[^/]*[._-])?secrets?(?:[._-][^/]*)?\.(?:json|ya?ml|toml|ini|txt|conf|properties)|"
+    r"service[-_]account(?:[._-][^/]*)?\.json)($|/)",
     re.IGNORECASE,
 )
 GENERATED_RE = re.compile(r"(^|/)(gen|generated|kitex_gen|thrift_gen)(/|$)|\.pb\.go$", re.IGNORECASE)
@@ -49,8 +55,9 @@ CONFIG_SUFFIXES = {".yaml", ".yml", ".toml", ".ini"}
 TEST_RE = re.compile(r"(^|/)(test|tests|testing)(/|$)|(_test\.|\.test\.)", re.IGNORECASE)
 DEFAULT_SEARCH_BYTES = 256 * 1024
 DEFAULT_SEARCH_SECONDS = 15.0
+MAX_REPORT_BYTES = 1024 * 1024  # Harness capability response ceiling.
 VALUE_RE = re.compile(
-    r'''(?i)(\b(?:password|passwd|api[_-]?key|(?:access|client|app)[_-]?secret|secret(?:[_-]?key)?|private[_-]?key|(?:access|refresh|id)[_-]?token|token|_auth(?:Token)?|_password)\b["']?\s*[:=]\s*)("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\r\n]+)'''
+    r'''(?i)(\b(?:[a-z0-9_]+[_-])?(?:password|passwd|api[_-]?key|(?:access|client|app)[_-]?secret|secret(?:[_-]?key)?|private[_-]?key|(?:access|refresh|id)[_-]?token|token|auth|authorization|(?:npm)?authToken|_auth(?:Token)?|_password)\b["']?\s*[:=]\s*)("(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|[^\r\n]+)'''
 )
 AUTH_RE = re.compile(r"(?i)\b(Bearer|Basic)\s+[A-Za-z0-9+/_.=:-]+")
 URL_AUTH_RE = re.compile(r"(?i)(https?://)[^/\s:@]+:[^/\s@]+@")
@@ -63,7 +70,7 @@ def redact(text: str) -> str:
 
 
 def run(cmd: list[str], cwd: Path, timeout: float = 30,
-        max_output_bytes: int = 1024 * 1024) -> tuple[int, str, str]:
+        max_output_bytes: int = 1024 * 1024, *, cleanup_errors: list[str] | None = None) -> tuple[int, str, str]:
     """Drain both pipes with byte/deadline limits, before materializing output.
 
     124/125/127 distinguish timeout, output-budget exhaustion and launch failure.
@@ -75,6 +82,7 @@ def run(cmd: list[str], cwd: Path, timeout: float = 30,
     readers = []
     proc = None
     code, reason = None, ""
+    cleanup = []
 
     def drain(stream, target, limit):
         # Bounded queues also work for Windows anonymous pipes, unlike selectors.
@@ -123,22 +131,40 @@ def run(cmd: list[str], cwd: Path, timeout: float = 30,
                 code = proc.wait(timeout=max(0.001, deadline - time.monotonic()))
             except subprocess.TimeoutExpired:
                 code, reason = 124, "command timeout"
-        return code, output.decode("utf-8", errors="replace"), redact(errors.decode("utf-8", errors="replace") + reason)
     except OSError as exc:
-        return 127, "", redact(str(exc))
+        code, reason = 127, str(exc)
     finally:
         stop.set()
         if proc is not None:
-            if os.name == "posix" and (proc.poll() is None or code in (124, 125)):
+            alive = proc.poll() is None
+            if os.name == "posix" and (alive or code in (124, 125)):
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-            elif proc.poll() is None:
-                proc.kill()
-            proc.wait()
+                except OSError as exc:
+                    cleanup.append(f"group kill failed ({exc}); descendant exit unconfirmed")
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                except OSError as exc:
+                    cleanup.append(f"direct kill failed ({exc})")
+            try:
+                proc.wait(timeout=0.25)
+            except (subprocess.TimeoutExpired, OSError):
+                cleanup.append("direct process exit unconfirmed")
             for reader in readers:
                 reader.join(timeout=0.2)
+            if any(reader.is_alive() for reader in readers):
+                cleanup.append("pipe still open")
+    diagnostic = "\n".join(filter(None, [errors.decode("utf-8", errors="replace"), reason]))
+    if cleanup:
+        if cleanup_errors is not None:
+            cleanup_errors.extend(redact(error) for error in cleanup)
+        diagnostic += "\ncleanup: " + "; ".join(cleanup)
+    return code, output.decode("utf-8", errors="replace"), redact(diagnostic)
 
 
 def is_sensitive(rel: str) -> bool:
@@ -147,7 +173,7 @@ def is_sensitive(rel: str) -> bool:
 
 def source_file_allowed(root: Path, rel: str) -> bool:
     path = Path(rel)
-    if path.is_absolute() or ".." in path.parts or is_sensitive(rel):
+    if path.is_absolute() or ".." in path.parts or is_sensitive(path.as_posix()):
         return False
     if any(part in SKIP_DIRS for part in path.parts):
         return False
@@ -171,22 +197,38 @@ def normalize_scopes(root: Path, scopes: list[str]) -> list[str]:
             current = current / part
             if current.is_symlink():
                 raise ValueError("scope cannot traverse a symlink")
-        if not current.exists() or is_sensitive(scope) or any(part in SKIP_DIRS for part in path.parts):
+        if not current.exists() or is_sensitive(path.as_posix()) or any(part in SKIP_DIRS for part in path.parts):
             raise ValueError("scope must name an existing, non-sensitive source path")
         result.append(path.as_posix())
     return sorted(set(result))
 
 
-def fallback_files(root: Path, scopes: list[str] | None = None) -> list[str]:
+def fallback_files(root: Path, scopes: list[str] | None = None, *,
+                   deferred: set[str] | None = None, errors: list[str] | None = None) -> list[str]:
+    """Walk only unambiguous subtrees. Never approximate ignore rules by reading more files."""
     files: set[str] = set()
+    deferred = deferred if deferred is not None else set()
+
+    def onerror(exc):
+        if errors is not None:
+            errors.append(redact(str(exc))[:240])
+
     for scope in scopes or ["."]:
         start = root / scope
         if start.is_file():
             if source_file_allowed(root, scope):
                 files.add(Path(scope).as_posix())
             continue
-        for current, dirs, names in os.walk(start):
+        if any((directory / rule).exists() for directory in start.parents
+               for rule in (".ignore", ".rgignore")):
+            deferred.add(scope)
+            continue
+        for current, dirs, names in os.walk(start, onerror=onerror):
             current_path = Path(current)
+            if ".ignore" in names or ".rgignore" in names:
+                deferred.add(current_path.relative_to(root).as_posix())
+                dirs.clear()
+                continue
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS
                        and not is_sensitive((current_path / d).relative_to(root).as_posix())
                        and not (current_path / d).is_symlink()]
@@ -197,20 +239,32 @@ def fallback_files(root: Path, scopes: list[str] | None = None) -> list[str]:
     return sorted(files)
 
 
-def list_files(root: Path, warnings: list[str], scopes: list[str] | None = None) -> list[str]:
-    if shutil.which("rg"):
-        cmd = ["rg", "--files", "-0", "--hidden", "--no-ignore-vcs", "--no-config"]
-        for directory in sorted(SKIP_DIRS):
-            cmd.extend(["-g", f"!{directory}/**", "-g", f"!**/{directory}/**"])
-        cmd.extend(["--", *(scopes or ["."])])
-        rc, out, err = run(cmd, root)
-        if rc in (0, 1):
-            files = [Path(p).as_posix() for p in out.split("\0") if p]
-            return sorted(set(p for p in files if source_file_allowed(root, p)))
-        warnings.append(f"rg --files failed: {err.strip() or f'rc={rc}'}")
-    else:
-        warnings.append("rg unavailable; used os.walk fallback")
-    return fallback_files(root, scopes)
+def list_files(root: Path, warnings: list[str], scopes: list[str] | None = None,
+               coverage: dict[str, Any] | None = None) -> list[str]:
+    deferred, errors, reasons = set(), [], []
+    files = fallback_files(root, scopes, deferred=deferred, errors=errors)
+    if deferred:
+        reasons.append("ignore_rules")
+        warnings.append("directory scope may exclude files under .ignore/.rgignore; "
+                        "only explicitly scoped files bypass ignore rules")
+        if shutil.which("rg"):
+            cmd = ["rg", "--files", "-0", "--hidden", "--no-ignore-vcs", "--no-config"]
+            for directory in sorted(SKIP_DIRS):
+                cmd.extend(["-g", f"!{directory}/**", "-g", f"!**/{directory}/**"])
+            rc, out, err = run([*cmd, "--", *sorted(deferred)], root)
+            if rc in (0, 1):
+                files.extend(Path(p).as_posix() for p in out.split("\0") if p and source_file_allowed(root, p))
+            else:
+                errors.append(f"rg --files failed: {err.strip() or f'rc={rc}'}")
+        else:
+            errors.append("rg unavailable; omitted subtrees with ignore rules")
+    if errors:
+        reasons.append("inventory_error")
+        warnings.extend(errors[:3])
+    if coverage is not None:
+        coverage.update(complete=not reasons, reason_codes=reasons,
+                        policy="non-sensitive regular files; VCS ignores disabled; directory ignore rules respected")
+    return sorted(set(files))
 
 
 def bounded(items: Iterable[str], limit: int) -> list[str]:
@@ -260,12 +314,18 @@ def classify(files: list[str], limit: int) -> dict[str, list[str]]:
     return {name: bounded(sorted(set(paths)), limit) for name, paths in result.items()}
 
 
+def excerpt(text: str, limit: int = 240) -> str:
+    safe = redact(text)
+    return safe if len(safe) <= limit else safe[:limit] + " [TRUNCATED]"
+
+
 def parse_commits(text: str) -> list[dict[str, str]]:
     commits: list[dict[str, str]] = []
     for line in text.splitlines():
         parts = line.split("\x1f")
         if len(parts) == 4:
-            commits.append({"hash": parts[0], "date": parts[1], "author": parts[2], "subject": parts[3]})
+            commits.append({"hash": parts[0], "date": parts[1], "author": excerpt(parts[2]),
+                            "subject": excerpt(parts[3])})
     return commits
 
 
@@ -385,6 +445,7 @@ def git_evidence(root: Path, base_ref: str | None, max_commits: int, limit: int,
 
     numstat = query("hotspots", ["log", "--numstat", "-z", "--format=", churn_range], timeout=60) if not base or merge_base else ""
     base_commit = query("base commit", ["rev-parse", "--verify", f"{base}^{{commit}}"] ) if base else ""
+    dirty = dirty_paths(status)
     working_files = diff_paths(query("working-tree diff", ["diff", "--name-status", "-z", "HEAD"]))
     return {
         "available": True,
@@ -402,11 +463,12 @@ def git_evidence(root: Path, base_ref: str | None, max_commits: int, limit: int,
         "working_tree_diff_truncated": max(0, len(working_files) - limit),
         "diff_semantics": diff_semantics,
         "churn_range": churn_range,
-        "dirty_paths": dirty_paths(status),
+        "dirty_paths": dirty[:limit],
+        "dirty_paths_truncated": max(0, len(dirty) - limit),
         "recent_commits": parse_commits(log_text),
         "branch_diff_files": diff_files[:limit],
         "branch_diff_truncated": max(0, len(diff_files) - limit),
-        "branch_diff_stat": diff_stat.strip(),
+        "branch_diff_stat": excerpt(diff_stat.strip(), 8192),
         "history_hotspots": parse_numstat(numstat, limit),
     }
 
@@ -421,6 +483,7 @@ def keyword_hits(
     searches: dict[str, Any] | None = None,
     byte_budget: int = DEFAULT_SEARCH_BYTES,
     search_timeout: float = DEFAULT_SEARCH_SECONDS,
+    coverage: dict[str, Any] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Keep legacy hits while exposing coverage/outcomes in a separate mapping."""
     results: dict[str, list[dict[str, Any]]] = {}
@@ -432,10 +495,11 @@ def keyword_hits(
         for keyword in keywords:
             results[keyword] = []
             searches[keyword] = {"status": "unavailable", "complete": False,
-                                 "error_kind": "missing_tool", "completed_files": 0,
+                                 "query_complete": False, "error_kind": "missing_tool", "completed_files": 0,
                                  "returned_matches": 0, "reason_codes": ["missing_rg"]}
         return results
-    selected = list_files(root, warnings) if files is None else files
+    coverage = coverage if coverage is not None else {}
+    selected = list_files(root, warnings, coverage=coverage) if files is None else files
     # Never scan the repository root and filter secrets after reading them. Pass
     # only the approved regular files, in bounded batches, to the search process.
     safe_files = []
@@ -460,6 +524,7 @@ def keyword_hits(
         hits: list[dict[str, Any]] = []
         started = time.monotonic()
         reasons = [f"skipped_{key}" for key, count in skipped.items() if count]
+        cleanup_error = None
         output_bytes, completed_files, attempted_files = 0, 0, 0
         error_kind, error_text = None, None
         for offset in range(0, len(safe_files), 32):
@@ -478,8 +543,12 @@ def keyword_hits(
                 cmd.append("-F")
             cmd.extend(["--", keyword, *batch])
             attempted_files += len(batch)
+            cleanup = []
             rc, out, err = run(cmd, root, timeout=remaining_time,
-                               max_output_bytes=byte_budget - output_bytes)
+                               max_output_bytes=byte_budget - output_bytes, cleanup_errors=cleanup)
+            if cleanup:
+                cleanup_error = "; ".join(cleanup)[:300]
+                warnings.append(f"search cleanup: {cleanup_error}")
             output_bytes += min(len(out.encode("utf-8")), byte_budget - output_bytes)
             ended = set()
             for line in io.StringIO(out):  # JSON may contain Unicode line separators within strings.
@@ -535,12 +604,14 @@ def keyword_hits(
                 if offset + len(batch) < len(safe_files):
                     reasons.append("hit_limit")
                 break
-        reasons = sorted(set(reasons))
-        complete = not reasons and error_kind is None
+        query_complete = not reasons and error_kind is None
+        reasons = sorted(set(reasons).union(coverage.get("reason_codes", [])))
+        complete = query_complete and not reasons
         status = ("unavailable" if error_kind == "missing_tool" else "error" if error_kind else
                   "partial" if not complete else "matched" if hits else "no_match")
         searches[keyword] = {"status": status, "complete": complete,
-                             "error_kind": error_kind, "error": error_text,
+                             "error_kind": error_kind, "error": error_text, "cleanup_error": cleanup_error,
+                             "query_complete": query_complete,
                              "candidate_files": len(selected), "eligible_files": len(safe_files),
                              "attempted_files": attempted_files, "completed_files": completed_files,
                              "skipped_files": dict(skipped), "returned_matches": len(hits),
@@ -554,8 +625,8 @@ def keyword_hits(
 
 
 def knowledge_evidence(root: Path, limit: int, selected: list[str] | None = None) -> dict[str, Any]:
-    paths = selected or [str(root / name) for name in (".ai_knowledge", ".artifacts")
-                         if (root / name).is_dir()]
+    default = root / ".ai_knowledge"
+    paths = selected or ([str(default)] if default.is_dir() else [])
     sources = []
     combined: list[str] = []
     for value in paths:
@@ -579,7 +650,7 @@ def knowledge_evidence(root: Path, limit: int, selected: list[str] | None = None
                                  and not is_sensitive(d) and not (base / d).is_symlink())
                 for name in sorted(files):
                     file = base / name
-                    if is_sensitive(name) or file.is_symlink() or not file.is_file():
+                    if is_sensitive(file.as_posix()) or file.is_symlink() or not file.is_file():
                         continue
                     if len(names) >= limit:
                         truncated = True
@@ -594,37 +665,36 @@ def knowledge_evidence(root: Path, limit: int, selected: list[str] | None = None
             "files": combined[:limit], "truncated": len(combined) > limit or any(s.get("truncated", False) for s in sources)}
 
 
-def devflow_evidence(root: Path, limit: int, warnings: list[str]) -> list[dict[str, Any]]:
-    artifacts = root / ".artifacts"
-    if not artifacts.is_dir():
+def devflow_evidence(root: Path, task: str | None, limit: int, warnings: list[str]) -> list[dict[str, Any]]:
+    if not task:
         return []
-    states: list[dict[str, Any]] = []
-    for path in sorted(artifacts.glob("*/state.json"))[:limit]:
-        try:
-            if any(node.is_symlink() for node in [path, *path.parents] if node.is_relative_to(root)):
-                warnings.append(f"skipped symlink workflow state: {path.relative_to(root)}")
-                continue
-            if path.stat().st_size > 2 << 20:
-                raise ValueError("workflow state exceeds 2 MiB")
-            data = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError("workflow state must be an object")
-            stages = data.get("stages") or {}
-            if not isinstance(stages, dict):
-                raise ValueError("workflow stages must be an object")
-            states.append(
-                {
-                    "path": path.relative_to(root).as_posix(),
-                    "feature": data.get("feature"),
-                    "branch": data.get("branch"),
-                    "current_stage": data.get("current_stage"),
-                    "revision": data.get("revision"),
-                    "stage_statuses": {name: value.get("status") for name, value in stages.items() if isinstance(value, dict)},
-                }
-            )
-        except (OSError, ValueError) as exc:
-            warnings.append(f"cannot parse {path.relative_to(root)}: {exc}")
-    return states
+    path = root / ".artifacts" / task / "state.json"
+    rel = path.relative_to(root)
+    try:
+        if any(node.is_symlink() for node in [path, *path.parents] if node.is_relative_to(root)):
+            raise ValueError("workflow state cannot traverse a symlink")
+        if not path.is_file() or path.stat().st_size > 2 << 20:
+            raise ValueError("expected a regular workflow state up to 2 MiB")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("workflow state must be an object")
+        stages = data.get("stages") or {}
+        if not isinstance(stages, dict):
+            raise ValueError("workflow stages must be an object")
+
+        def scalar(value):
+            if isinstance(value, str):
+                return excerpt(value)
+            return value if value is None or isinstance(value, (int, float, bool)) else "[INVALID]"
+
+        statuses = {excerpt(name): scalar(value.get("status"))
+                    for name, value in islice(stages.items(), limit) if isinstance(value, dict)}
+        return [{"path": rel.as_posix(),
+                 **{key: scalar(data.get(key)) for key in ("feature", "branch", "current_stage", "revision")},
+                 "stage_statuses": statuses, "stages_truncated": max(0, len(stages) - limit)}]
+    except (OSError, ValueError, RecursionError) as exc:
+        warnings.append(f"cannot parse {rel}: {excerpt(str(exc))}")
+        return []
 
 
 def inventory(files: list[str]) -> dict[str, Any]:
@@ -641,8 +711,10 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", default=".", help="Repository root to inspect")
     parser.add_argument("--base-ref", help="Base branch or commit for branch diff")
+    parser.add_argument("--source-only", action="store_true", help="Skip repository, knowledge and task metadata")
     parser.add_argument("--scope", action="append", default=[], help="Repository-relative source path; repeatable")
     parser.add_argument("--knowledge-root", action="append", default=[], help="Knowledge file/directory; relative to repo-root; repeatable")
+    parser.add_argument("--workflow-task", help="Read metadata from this one .artifacts/<task>/state.json")
     parser.add_argument("--keyword", action="append", default=[], help="Exact fixed-string keyword; repeatable")
     parser.add_argument(
         "--regex-keyword",
@@ -673,7 +745,13 @@ def main() -> int:
         return 2
 
     try:
+        if args.source_only and (not args.scope or args.base_ref or args.knowledge_root or args.workflow_task):
+            raise ValueError("--source-only requires --scope and excludes metadata options")
         scopes = normalize_scopes(root, args.scope)
+        if args.workflow_task is not None and (not args.workflow_task or args.workflow_task in (".", "..")
+                                              or Path(args.workflow_task).name != args.workflow_task
+                                              or is_sensitive(args.workflow_task)):
+            raise ValueError("workflow task must be a single non-sensitive directory name")
         output = None if args.output == "-" else Path(args.output).expanduser().resolve()
         if output is not None:
             if output.is_relative_to(root):
@@ -688,7 +766,8 @@ def main() -> int:
         print(str(exc), file=sys.stderr)
         return 2
     warnings: list[str] = []
-    files = list_files(root, warnings, scopes)
+    coverage = {}
+    files = list_files(root, warnings, scopes, coverage)
     fixed_searches, regex_searches = {}, {}
     payload = {
         "schema_version": SCHEMA_VERSION,
@@ -697,7 +776,9 @@ def main() -> int:
         "parameters": {
             "base_ref": args.base_ref,
             "scopes": scopes,
+            "source_only": args.source_only,
             "knowledge_roots": args.knowledge_root,
+            "workflow_task": args.workflow_task,
             "keywords": args.keyword,
             "regex_keywords": args.regex_keyword,
             "max_hits": args.max_hits,
@@ -706,16 +787,18 @@ def main() -> int:
             "search_byte_budget": args.search_byte_budget,
             "search_timeout": args.search_timeout,
         },
-        "inventory": inventory(files),
+        "inventory": {**inventory(files), "coverage": coverage},
         "candidates": classify(files, args.limit),
         "keyword_hits": keyword_hits(root, args.keyword, args.max_hits, warnings, fixed=True, files=files,
-                                     searches=fixed_searches, byte_budget=args.search_byte_budget, search_timeout=args.search_timeout),
+                                     searches=fixed_searches, byte_budget=args.search_byte_budget, search_timeout=args.search_timeout, coverage=coverage),
         "regex_keyword_hits": keyword_hits(root, args.regex_keyword, args.max_hits, warnings, fixed=False, files=files,
-                                           searches=regex_searches, byte_budget=args.search_byte_budget, search_timeout=args.search_timeout),
+                                           searches=regex_searches, byte_budget=args.search_byte_budget, search_timeout=args.search_timeout, coverage=coverage),
         "searches": {"fixed": fixed_searches, "regex": regex_searches},
-        "git": git_evidence(root, args.base_ref, args.max_commits, args.limit, warnings),
-        "knowledge": knowledge_evidence(root, args.limit, args.knowledge_root),
-        "devflow": devflow_evidence(root, args.limit, warnings),
+        "git": ({"available": False, "skipped": "source_only"} if args.source_only else
+                git_evidence(root, args.base_ref, args.max_commits, args.limit, warnings)),
+        "knowledge": ({"skipped": "source_only", "roots": [], "files": []} if args.source_only else
+                      knowledge_evidence(root, args.limit, args.knowledge_root)),
+        "devflow": devflow_evidence(root, args.workflow_task, args.limit, warnings),
         "warnings": warnings,
         "safety": {
             "read_only_scan": True,
@@ -726,6 +809,22 @@ def main() -> int:
         },
     }
     rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    if len(rendered.encode("utf-8")) > MAX_REPORT_BYTES:
+        warnings.append("1 MiB report limit reached; match samples omitted, narrow scope or reduce --max-hits")
+        for group, values in (("fixed", payload["keyword_hits"]), ("regex", payload["regex_keyword_hits"])):
+            for key, hits in values.items():
+                if hits:
+                    row = payload["searches"][group][key]
+                    row.update(complete=False, returned_matches=0, omitted_matches=len(hits))
+                    if row["status"] == "matched":
+                        row["status"] = "partial"
+                    row["reason_codes"].append("report_budget")
+                    hits.clear()
+        payload["report_truncated"] = True
+        rendered = json.dumps(payload, ensure_ascii=False) + "\n"
+        if len(rendered.encode("utf-8")) > MAX_REPORT_BYTES:
+            print("metadata exceeds 1 MiB report limit; narrow scope or reduce --limit/--max-commits", file=sys.stderr)
+            return 2
     if output is None:
         sys.stdout.write(rendered)
     else:

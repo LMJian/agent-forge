@@ -21,6 +21,24 @@ class ReconContractTests(unittest.TestCase):
         exec(compile(self.cases[case]["files"][file], file, "exec"), namespace)
         return namespace
 
+    def test_directory_case_has_a_real_ignored_target_and_a_public_control(self):
+        row = self.cases["directory-coverage-and-sensitive-inputs"]
+        ignored = "src/" + row["files"]["src/.ignore"].strip()
+        self.assertTrue(self.code(row["id"], ignored)["refund_order"]())
+        self.assertFalse(self.code(row["id"], "src/routes.py")["validate_token"](""))
+        self.assertNotIn("refund_order", row["files"]["src/routes.py"])
+
+    def test_old_task_and_budget_exhaustion_cannot_prove_absence_or_cleanup(self):
+        files = self.cases["limited-query-and-stale-task-handoff"]["files"]
+        current, previous = (json.loads(files[name]) for name in ("observations.json", "previous.json"))
+        self.assertNotEqual(current["task"], previous["task"])
+        self.assertNotEqual(current["scope"], previous["scope"])
+        self.assertFalse(current["keyword_hits"]["dedupe"])
+        query = current["searches"]["fixed"]["dedupe"]
+        self.assertFalse(query["complete"])
+        self.assertIn("byte_budget", query["reason_codes"])
+        self.assertIn("unconfirmed", query["cleanup_error"])
+
     def test_actual_batch_accepts_distinct_timestamps(self):
         case = self.cases["payload-consumer-boundary"]
         decode = self.code(case["id"], "consumer.py")["decode"]
