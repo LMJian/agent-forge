@@ -56,6 +56,8 @@
     "test_profiles.ProfileTests.test_release_decisions_block_unapproved_and_stale_deployments"
   ],
   "recovery": [
+    "test_session_eval.SessionEvalTests.test_read_only_packet_does_not_enter_pending_stage",
+    "test_session_eval.SessionEvalTests.test_project_guide_is_opt_in_for_new_fixtures_only",
     "test_session_eval.SessionEvalTests.test_unknown_task_status_never_creates_a_run",
     "test_session_eval.SessionEvalTests.test_status_leaves_new_and_locked_tasks_unchanged",
     "test_session_eval.SessionEvalTests.test_status_rechecks_snapshot_if_first_writer_arrives_during_read",

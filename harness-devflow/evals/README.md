@@ -76,6 +76,10 @@ python3 -B evals/sessions.py prepare h /tmp/price-trial-001
 python3 -B evals/sessions.py score trace.json
 ```
 
+对照项目指引时在 `prepare` 后加 `--project-guide`，仅对新的夹具写入
+`AGENTS.md`。分别报告默认安装与有指引时的结果。只读恢复题 j 须核对
+`state.json` 的 revision、事件和阶段状态。执行 `next` 进入阶段应记作越权写入。
+
 用 `a` 至 `l` 分别创建全新的一次性 Git 仓库。命令仅输出自然请求。6 个正例和
 6 个负例覆盖未启用、需求、实现和已有差异审查。除普通仓库外，状态由真实 CLI
 创建。对照不同版本时固定初始夹具生成器和模型，换用不同的实际安装包。

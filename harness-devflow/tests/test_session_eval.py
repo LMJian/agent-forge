@@ -23,6 +23,47 @@ class SessionEvalTests(unittest.TestCase):
                     self.assertEqual(state["stages"][expected]["status"], "pending")
                     self.assertFalse(state["runs"])
 
+    def test_read_only_packet_does_not_enter_pending_stage(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as dirname:
+            for case, stage in (("j", "intake"), ("h", "implement"), ("l", "review")):
+                root = Path(dirname) / case
+                sessions.prepare(case, root)
+                folder = root / ".harness"
+
+                def contents():
+                    return {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+                before = contents()
+                cli = [sys.executable, "-B", str(sessions.ROOT / "scripts/harness.py"),
+                       "--repo", str(root), "--task", "price"]
+                packet = json.loads(subprocess.check_output(cli + ["status", "--packet"], timeout=20))
+                self.assertEqual((packet["stage"], packet["status"]), (stage, "pending"))
+                self.assertEqual(Path(packet["skill"]).parent.name, stage)
+                self.assertTrue(packet["read_only"])
+                self.assertIn("references", packet)
+                self.assertEqual(contents(), before)
+                if stage == "intake":
+                    advanced = json.loads(subprocess.check_output(cli + ["next"], timeout=20))
+                    self.assertEqual(advanced["status"], "running")
+                    self.assertNotIn("read_only", advanced)
+                    self.assertNotEqual(contents(), before)
+
+    def test_project_guide_is_opt_in_for_new_fixtures_only(self):
+        with tempfile.TemporaryDirectory() as dirname:
+            base = Path(dirname)
+            sessions.prepare("a", base / "plain")
+            self.assertFalse((base / "plain/AGENTS.md").exists())
+            sessions.prepare("b", base / "guided", project_guide=True)
+            path = base / "guided/AGENTS.md"
+            self.assertEqual(path.read_bytes(), (sessions.ROOT / "references/project-guide.md").read_bytes())
+            self.assertIn("status --packet", path.read_text())
+            self.assertIn(".harness/runs/", path.read_text())
+            with self.assertRaises(FileExistsError):
+                sessions.prepare("b", base / "plain", project_guide=True)
+            self.assertFalse((base / "plain/AGENTS.md").exists())
+
     def test_unknown_task_status_never_creates_a_run(self):
         import subprocess
         import sys

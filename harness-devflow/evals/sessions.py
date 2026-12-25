@@ -25,7 +25,7 @@ CASES = {
 }
 
 
-def prepare(key, root, plugin=ROOT):
+def prepare(key, root, plugin=ROOT, *, project_guide=False):
     kind, _, prompt = CASES[key]
     root = root.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -52,6 +52,8 @@ def prepare(key, root, plugin=ROOT):
         cfg["checks"] = {"unit": {"argv": [sys.executable, "-B", "-m", "unittest"], "proof": "runtime"}}
         cfg["stage_checks"] = {"review": ["unit"], "integration": []}
         path.write_text(json.dumps(cfg, indent=2) + "\n")
+    if project_guide:
+        (root / "AGENTS.md").write_bytes((plugin / "references/project-guide.md").read_bytes())
     run("git", "add", ".")
     run("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Fixture")
     goal = "Accept zero amounts and keep rejecting negatives."
@@ -98,11 +100,12 @@ if __name__ == "__main__":
     sub = parser.add_subparsers(dest="operation", required=True)
     fixture = sub.add_parser("prepare")
     fixture.add_argument("case", choices=sorted(CASES))
+    fixture.add_argument("--project-guide", action="store_true", help="Include the optional project instructions")
     fixture.add_argument("directory", type=Path)
     grade = sub.add_parser("score")
     grade.add_argument("observations", type=Path, nargs="+")
     args = parser.parse_args()
     if args.operation == "prepare":
-        print(prepare(args.case, args.directory))
+        print(prepare(args.case, args.directory, project_guide=args.project_guide))
     else:
         print(json.dumps(score(args.observations), ensure_ascii=False, indent=2))

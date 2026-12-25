@@ -390,8 +390,10 @@ def handoff(workflow, output: str) -> dict:
     return {"output": str(target), "instruction": "This exports Harness project evidence, not the Codex chat. Resume or move the chat with Codex's native tools; run next in the owning checkout to revalidate."}
 
 
-def inspect(workflow) -> dict:
+def inspect(workflow, *, full_packet=False) -> dict:
     def render(state):
+        if full_packet:
+            return {**packet(workflow, state), "read_only": True}
         code = vcs.fingerprint(workflow.root)
         summary = workflow.summary(state, code=code)
         data = packet(workflow, state, summary, with_context=False, code=code)

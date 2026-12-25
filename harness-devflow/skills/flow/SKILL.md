@@ -19,8 +19,9 @@ DeepSeek users see [DSH](../../references/dsh-host.md).
 - Read project instructions. Preserve the goal, acceptance, endpoint and existing edits.
   Stay on the current branch. Creating or switching a development branch, naming a detached
   checkout or using another worktree needs [explicit consent](../../references/branch-consent.md).
-- Read-only → `doctor` for setup, `status` with the saved task ID for progress. Never guess IDs.
-- Existing task → `next`. Reuse its profile and decisions. New project → `init` if needed,
+- Inspect only, including read-only resume → `doctor` for setup or `status --packet` for a task.
+  Read `.harness/runs/<id>/state.json` directly if needed. Report and stop. Never run `next` here.
+- Authorized to advance → `next` writes state. Reuse decisions. New project → `init` if needed,
   configure actual checks/adapters, then `doctor`. Git needs an initial commit.
 - New development → `start --goal ... --next`. For a small local Codex fix use one module.
   `submit --result FILE --prepare` files intake and prepares the checkout when eligible.

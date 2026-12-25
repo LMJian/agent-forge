@@ -1,6 +1,6 @@
 {
   "name": "@local/harness-devflow-dsh",
-  "version": "1.4.1",
+  "version": "1.4.2",
   "private": true,
   "description": "DeepSeek Harness bundle for the Harness Devflow workflow skills.",
   "type": "module",

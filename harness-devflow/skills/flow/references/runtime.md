@@ -9,7 +9,7 @@ python3 <plugin-root>/scripts/harness.py --repo <owning-checkout> --task <task-i
 Use absolute paths for actual invocations. The CLI executes deterministic operations; the host's
 Agent performs investigation, design, coding and semantic review. No separate model service is required.
 Codex retains conversation continuity and execution permissions. The optional `handoff`
-command exports Harness project references, not Codex chat state; normal resumes use `next`.
+command exports Harness project references, not Codex chat state; read-only resumes use `status --packet`. Use `next` only to advance.
 Read receipts via `ack-context` are optional and are not a second context-management loop.
 
 All stages obey [design changes](../../../references/design-changes.md) before a material
@@ -52,6 +52,8 @@ submit-batch --results <ordered-result-paths.json>
 handoff --output <new-context-packet.json>
 ```
 
+`status --packet` previews the current stage, inputs, references and action without entering it.
+Commands in the preview describe future work. Stop after reporting on a read-only request.
 `next` starts a pending current stage and returns a work packet. Use `skill` for the stage
 rules and `references` for extra material selected by action and configuration. Read changed
 inputs once. For a single Codex module the intake tasks can also serve as the computed plan

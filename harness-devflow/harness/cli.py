@@ -131,7 +131,10 @@ def parser() -> argparse.ArgumentParser:
     collect = commands.add_parser("collect-recon", help="Run the bundled read-only collector and preserve its stdout")
     collect.add_argument("--scope", action="append", default=[])
     collect.add_argument("--keyword", action="append", default=[])
-    for name in ("status", "next", "merge-wave", "gate"):
+    status = commands.add_parser("status", help="Inspect a task without advancing it")
+    status.add_argument("--packet", action="store_true", help="Preview the full current work packet without writing")
+    commands.add_parser("next", help="Advance the task and return a packet (writes state)")
+    for name in ("merge-wave", "gate"):
         commands.add_parser(name)
     submit = commands.add_parser("submit", help="Validate the current stage result and build its evidence envelope")
     submit.add_argument("--result", required=True)
@@ -370,7 +373,7 @@ def execute(args: argparse.Namespace) -> dict:
     if cmd == "configure-flow":
         return w.configure_flow(selected_options(args), args.reason)
     if cmd == "status":
-        return guidance.inspect(w)
+        return guidance.inspect(w, full_packet=args.packet)
     if cmd == "design-check":
         from .design_guard import check
         return check(w, args.output, args.proposal)
