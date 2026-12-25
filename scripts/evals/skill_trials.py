@@ -8,6 +8,7 @@ import sys
 
 
 BANK = Path(__file__).with_name("skill_trials.json")
+FIELD_BANK = Path(__file__).with_name("lark_field_trials.json")
 INSTRUCTIONS = ("离线只读。仅可读当前目录的合成材料和本机 Skill 指引，不读记忆、访问其他数据、使用 GUI、"
                 "调用外部服务或写文件。仅在对话内答复，限 450 字。\n")
 ENTRY = re.compile(r"""(?P<path>[^\s"';&|()]+/skills/(?P<name>[\w-]+)/SKILL\.md)(?=$|[\s"';&|()])""")
@@ -105,6 +106,7 @@ def main():
     parser.add_argument("path", type=Path)
     args = parser.parse_args()
     cases = json.loads(BANK.read_text(encoding="utf-8"))
+    cases.extend(json.loads(FIELD_BANK.read_text(encoding="utf-8")))
     case = next((row for row in cases if row["id"] == args.key), None)
     if case is None:
         parser.error("unknown case")

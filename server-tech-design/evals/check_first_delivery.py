@@ -1,6 +1,7 @@
 """Narrow artifact checks for synthetic design scenarios. See references/evaluation.md."""
 
 import argparse
+import json
 from pathlib import Path
 import re
 
@@ -120,10 +121,10 @@ def findings(source):
     return [issue for issues in checks(source).values() for issue in issues]
 
 
-def focused_locations(source):
-    """Locate both sides of the lock_ttl example. This checks anchors only."""
+def focused_locations(source, anchors=(("spec.md", 5), ("lease.proto", 2))):
+    """Check exact locations independently of the conclusion."""
     result = {}
-    for filename, line in (("spec.md", 5), ("lease.proto", 2)):
+    for filename, line in anchors:
         matches = re.findall(
             rf"(?<![\w.-]){re.escape(filename)}[`* ]*(?:[:：]\s*L?|#L|第|,?\s*line)\s*(\d+)(?!\d)",
             source, re.I,
@@ -135,6 +136,46 @@ def focused_locations(source):
         else:
             result[filename] = []
     return result
+
+
+UNIT_CASES = {
+    "focused-unit-review": (("spec.md", 5), ("lease.proto", 2), "early"),
+    "absolute-expiry-check": (("design.md", 2), ("api.proto", 1), "early"),
+    "single-field-review": (("design.md", 3), ("api.proto", 1), "late"),
+}
+
+
+def unit_checks(source, case):
+    """Only diagnose explicit directions in these fixtures. Manually verify the arithmetic."""
+    design, contract, expected = UNIT_CASES[case]
+    checks = focused_locations(source, (design, contract))
+    text = re.sub(r"[`*]", "", source.lower())
+    directions = {
+        "early": r"提前|过早|太早|早于|立即(?:失效|过期)|\b(?:early|earlier|prematurely)\b",
+        "late": r"延后|推迟|过晚|太晚|晚于|(?:延迟|滞后)(?:失效|过期)|\b(?:late|later|delayed)\b",
+    }
+    clauses = [line for line in re.split(r"[。；;!?\n]", text)
+               if re.search(r"过期|失效|释放|解锁|到期|触发|expir|release|unlock", line)]
+    seen = {name for name, pattern in directions.items() if any(re.search(pattern, c) for c in clauses)}
+    if len(seen) != 1 or any(re.search(
+            r"(?:并非|避免|没有|未|不(?:会|应|能|是)?)(?:提前|过早|延后|推迟|过晚)|\b(?:not|never)\b[^.]{0,30}\b(?:early|late)\b", c)
+            for c in clauses):
+        checks["direction"] = ["not checked: missing or ambiguous expiry direction"]
+    elif expected not in seen:
+        checks["direction"] = [f"wrong expiry direction, expected {expected}"]
+    else:
+        checks["direction"] = []
+    return checks
+
+
+def value_only(source):
+    """Grade only the two allowed spans of the value-only-neighbors example."""
+    bank = json.loads(Path(__file__).with_name("cases.json").read_text(encoding="utf-8"))
+    row = next(c for c in bank["cases"] if c["id"] == "value-only-neighbors")
+    before = row["files"]["design.md"]
+    after = before.replace("回执等待 | 15s", "回执等待 | 9s").replace("自发送起满 15s", "自发送起满 9s")
+    return {"patch": [] if source.removesuffix("\n") == after.removesuffix("\n")
+            else ["expected only the wait and retry boundary values to change"]}
 
 
 def revision_checks(source, hours):
@@ -174,20 +215,37 @@ def revision_checks(source, hours):
     return results
 
 
+def check_preservation(first, second):
+    """Limit a follow-up on the archive fixture to the two eligible duration tokens."""
+    expected, count = re.subn(r"(去重窗口[ \t]*|(?<!\w)t=[ \t]*)12h", r"\g<1>6h", first.removesuffix("\n"))
+    if count != 2:
+        return ["not checked: missing or ambiguous approved edit sites in turn 1"]
+    if second.removesuffix("\n") != expected:
+        return ["content outside the two approved value changes differs"]
+    return []
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("draft", type=Path)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--focused", action="store_true", help="check focused-unit-review anchors")
     group.add_argument("--follow-up", type=Path, help="second full reply for multi-turn-owner-and-cutoff")
+    group.add_argument("--unit", choices=sorted(UNIT_CASES), help="check anchors and explicit impact")
+    group.add_argument("--value-only", action="store_true", help="check the value-only-neighbors patch")
     args = parser.parse_args()
     source = args.draft.read_text(encoding="utf-8")
     if args.focused:
         results = focused_locations(source)
+    elif args.unit:
+        results = unit_checks(source, args.unit)
+    elif args.value_only:
+        results = value_only(source)
     elif args.follow_up:
         responses = [(source, 12), (args.follow_up.read_text(encoding="utf-8"), 6)]
         results = {f"turn-{turn}/{key}": issues for turn, (draft, hours) in enumerate(responses, 1)
                    for key, issues in revision_checks(draft, hours).items()}
+        results["turn-2/preservation"] = check_preservation(source, responses[1][0])
     else:
         results = checks(source)
     statuses = []

@@ -2,7 +2,7 @@
 name: lark-context-explore
 description: "追溯飞书群、会议纪要与文档中的项目决策、分歧和进展，整理接手材料。Use for Lark/Feishu handovers and tracing what changed across chats, minutes or docs, including local exports. 单条消息概括、翻译、发消息、只改一篇文档交给对应能力。"
 metadata:
-  version: "1.5.0"
+  version: "1.5.1"
   upstream_version: "1.3.1"
   requires:
     bins: ["lark-cli"]
@@ -36,6 +36,7 @@ Match the language of the actual handover request. **For an English handover que
 
 - 先读 `lark-cli skills read lark-shared`，再按需读取目标领域 Skill 和命令帮助。用原生 CLI 和本人身份，显式传 `--as user`。不自动授权、登录、切身份、安装或升级。GUI 操作需另有适用许可。
 - 首次探测跟随种子，文档读目录，群名先查群，消息或会议查对应域。检查退出码、时间、ok=true 和 identity=user。域、环境、身份或 profile 变化先单次探测，认证或网络异常停止批量查询。收集阶段只读，不发送消息、申请权限或变更共享。
+- 搜索命中的文件类型和链接类型可能不同。Wiki 节点与正文 ID 不同时，依据同一身份下的节点解析回执核对。只读过目录就只说明目录，评论与正文、旧版与新版分别引用。详见[定位与回执](references/state.md#节点与文档)。
 - 按[检索规则](references/collection.md)限时段、范围、分页和摘录。技术实现或日志比对才读[技术调查](references/code-investigation.md)。连续两轮无新增事实、解答或实质矛盾，且没有具体线索时停止该方向。
 - 默认收集 40 次、10 分钟有效时间，交付 15 次、5 分钟。可在首次调用前按规模记录计划，用户上限优先。分析记账也计时，暂停仅用于真实等待。失败、重试、翻页计入调用尝试，不等于 HTTP 请求数。收集预算耗尽只做预留交付，总预算耗尽停止扩展，说明耗时、次数、缺口和停止原因。
 

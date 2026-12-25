@@ -12,18 +12,42 @@ Resolve links from this Skill directory. Identify the requested deliverable and 
 latest constraints first. A review or feasibility question alone authorizes no edits, publication,
 implementation or workflow changes. Standalone tasks do not require Harness.
 
+## Exact replacements / 整稿保留格式，只替换角色名或数值
+
+用户要求原格式完整替换稿时（含后续轮次），只改组件、职责归属或数值且允许本地命令，
+**每一轮都用[只读工具](scripts/patch_tokens.py)生成最终稿**。它只读原稿并打印结果，适用于禁止写文件的任务。
+不要手动重写工具输出。其他任务跳过此节。
+
+1. 首次读取原稿时，直接运行 `python3 -B <本目录>/scripts/patch_tokens.py 原稿路径 --lines`。
+   用本 SKILL.md 所在目录的绝对路径。按行号定位每个改动。角色迁移只替换对应表格、箭头端点、
+   应答和验收中的旧名称，保留原动作、直接连接和其他职责。不要加入中转。
+2. 去掉 `--lines` 再执行。角色用 `--at 5,11 Sender Relay` 替换。数值用 `--value`，先枚举表格、
+   验收、失败边界和示例里每一处同值，按语义分组。属于同一决定的全部改，其他设置用 `--keep` 显式保留。
+   例如第 4 行与第 12 行首个时长属于同一超时，另一处属监控周期，执行：
+   `python3 -B <本目录>/scripts/patch_tokens.py draft.md --value 4,12:1 8s 3s --keep 12:2 8s`。
+   冒号后为该值在本行第几次出现。缺项时核对提示位置，不能仅为通过而标为保留。
+3. **追问只改数值时**，保留上轮已确认的角色替换，在同一命令追加数值选项。
+   同一处多次调整，以未变原稿值直接换至最新值。保持单位和小数位。原稿有变化时先核对基线。
+   **正文只复制 stdout，不返回 stderr 提醒。** 数值两侧的动词、标点、空格及原有边界表述全部冻结。
+   用户复述已有含义仅用于核对。不要把同义解释作为参数或写进稿件。确需改变边界含义时按行为修订处理。
+
+只有原文在对话中、工具不可用或用户禁止命令时才在内存替换。撤销本轮替换应逐字还原上轮稿。
+写入权限与交付限制仍然适用。
+
 ## Take the shortest applicable path
 
-For a small local request, use the supplied evidence first. Read the affected lines with their
-numbers in one pass if needed. Skip repository discovery, templates, unrelated references and
-full-draft checks. Stop when the requested judgment or edit and its direct effects are clear.
+For a small local request, use the supplied evidence first. Read `nl -ba` on each local input
+before filtering. Copy actual numbers including blank lines and table headers. Skip repository
+discovery, templates, unrelated references and full-draft checks. Stop when the requested judgment or edit and its direct effects are clear.
 
-- **One field or contract question.** Start the answer with both verified locations
-  (`design-file:line` and `contract-file:line`, or exact document anchors). State the mismatch,
-  triggering input, impact and smallest correction. For units or thresholds, substitute a concrete
-  value into the existing comparison and the corrected one. Show when each fires. If a location
-  cannot be established, say which evidence is missing. Check other references to the field only
-  if its meaning changes, and flag impacts beyond the requested scope.
+- **One field or contract question.** Give both verified anchors (`design-file:line` and
+  `contract-file:line`, or precise document locations), the failing input, observable impact
+  and smallest correction. Flag missing evidence. Check related uses only for a semantic change.
+  **时间单位核对**。先固定数据流。契约决定传入的值，设计决定拿什么时钟和它比较。
+  只分析题中给出的这条路径，避免把双方对调后列出相反结论。第一句指出实际会提前还是延后过期。
+  用同一个具体数值对照原比较与修正后的比较。
+  时钟 ≥ 截止值时触发，毫秒时钟直接比秒值会提前，反过来会延后。给出实际与应有触发点。
+  保留协议，换算到同一单位。若比较方式或时间基准未知，说明缺口，避免猜方向。
 - **Wording only.** Preserve terms, actors, numbers, conditions, negation and technical meaning.
   Return the requested edit. Expand only for an ambiguity or requested language standard.
 - **Full review.** Use [review output](references/review-output.md) for severity and evidence.
@@ -31,9 +55,7 @@ full-draft checks. Stop when the requested judgment or edit and its direct effec
   cases. For a clean review, state coverage and remaining gaps. Only edit when asked.
 - **Draft or revise behavior.** Continue below. On a follow-up, start from the latest accepted
   draft and apply just the changed decision. Keep the user's ordering and protected content.
-  For a format-preserving edit, change only the affected tokens, even inside a changed line.
-  If a new value keeps the same boundary semantics, retain the original wording. Compare the
-  result to the previous draft for any incidental rewording before returning it.
+  For a format-preserving edit replace only the affected tokens, even within a changed line.
 
 **Scope applies to every path.** With no file writes, respond in chat. Skip caches, saved
 fallbacks, stage transitions, publication and ignored artifacts. For an existing Harness task,

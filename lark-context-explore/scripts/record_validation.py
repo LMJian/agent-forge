@@ -193,7 +193,7 @@ def validate_details(run, evidence):
             need(call is not None and call.get("outcome") != "pending", "source needs finished call")
             if s.get("access") == "readable":
                 need(call is not None and call.get("outcome") == "success", "readable source needs successful call")
-                need(call and source_matches(call, s), "source kind or object does not match call")
+                need(call and source_matches(call, s, run["calls"]), "source kind or object does not match call")
             if call:
                 need(s.get("fetched_at") == call.get("finished_at"), "source fetch time must come from call receipt")
                 need(s.get("cache") == call.get("stdout", {}).get("path") and

@@ -6,7 +6,7 @@ import re
 import uuid
 from datetime import datetime, timezone
 from graphlib import CycleError, TopologicalSorter
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from check_artifacts import stamp
 from record_validation import digest, local_path, runtime_observation
@@ -41,11 +41,79 @@ def probe_key(context, argv):
     return context + ":" + argv[1]
 
 
-def read_allowed(argv, *, probe=False):
-    if len(argv) < 3 or probe and any(a.split("=", 1)[0] in {"--page-all", "--transcript"} for a in argv):
+COMMENTS = ["drive", "file.comments", "list"]
+REPLIES = ["drive", "file.comment.replys", "list"]
+
+
+def comment_params(argv):
+    """Resolve typed flags over inline --params. Do not read mutable files or stdin."""
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("duplicate comment parameter")
+        return dict(pairs)
+
+    params = {}
+    if any(a.split("=", 1)[0] == "--params" for a in argv):
+        raw = option_value(argv, "--params")
+        params = json.loads(raw or "", object_pairs_hook=unique)
+        if not isinstance(params, dict):
+            raise ValueError("comment params must be an inline object")
+    for key in ("file_token", "file_type", "comment_id", "page_token"):
+        flag = "--" + key.replace("_", "-")
+        if any(a.split("=", 1)[0] == flag for a in argv):
+            params[key] = option_value(argv, flag)
+        if key in params and (not isinstance(params[key], str) or not params[key].strip()
+                              or params[key].startswith("--")):
+            raise ValueError("ambiguous comment target or cursor")
+    return params
+
+
+def comment_metadata(argv, page):
+    # A card's first reply contains its text. The card may have another
+    # cursor even on the final page of the outer file.comments listing.
+    anchors, pending = {}, []
+    items = page.get("items", [])
+    if argv[1:4] == REPLIES:
+        items = [{"comment_id": comment_params(argv).get("comment_id"), "reply_list": {"replies": items}}]
+    for item in items if isinstance(items, list) else ():
+        if not isinstance(item, dict):
+            continue
+        cid = item.get("comment_id")
+        if str(item.get("has_more")).lower() in ("true", "1"):
+            token = item.get("next_page_token") or item.get("page_token")
+            pending.append([cid if isinstance(cid, str) else None, token if isinstance(token, str) else None])
+        replies = response_value(item, "reply_list.replies")
+        if isinstance(cid, str) and cid and not item.get("is_deleted") and isinstance(replies, list):
+            anchors[cid] = [row["reply_id"] for row in replies if isinstance(row, dict)
+                            and isinstance(row.get("reply_id"), str) and row["reply_id"] and not row.get("is_deleted")]
+    return {"comment_anchors": anchors, "reply_cursors": pending}
+
+
+def comment_matches(argv, source, summary):
+    if source.get("kind") != "document" or source.get("scope") != ("comments" if argv[1:4] == COMMENTS else "replies"):
         return False
-    if argv[1:4] in (["drive", "file.comments", "list"], ["drive", "file.comment.replys", "list"]):
-        return True
+    target = comment_params(argv)
+    try:
+        url = urlsplit(source.get("locator", ""))
+    except (ValueError, AttributeError):
+        return False
+    query = parse_qs(url.query, keep_blank_values=True)
+    cid, rid = query.get("comment_id", []), query.get("reply_id", [])
+    path = re.fullmatch(r"/(wiki|docx|docs|sheets|base|slides|file)/([a-zA-Z0-9_-]+)/?", url.path)
+    return (len(cid) == len(rid) == 1 and bool(path) and path[2] == target.get("file_token")
+            and (argv[1:4] == COMMENTS or cid[0] == target.get("comment_id"))
+            and rid[0] in summary.get("comment_anchors", {}).get(cid[0], []))
+
+
+def read_allowed(argv, *, probe=False):
+    if len(argv) < 3 or probe and any(a.split("=", 1)[0] in {"--page-all", "--page-limit", "--transcript"} for a in argv):
+        return False
+    if argv[1:4] in (COMMENTS, REPLIES):
+        try:
+            params = comment_params(argv)
+        except (ValueError, RecursionError):
+            return False
+        return bool(params.get("file_token") and (argv[1:4] == COMMENTS or params.get("comment_id")))
     if argv[2] not in READS.get(argv[1], set()):
         return False
     if probe and argv[1:3] == ["docs", "+fetch"]:
@@ -84,7 +152,22 @@ def response_metadata(response, argv):
     if argv[1:3] == ["docs", "+fetch"]:
         content = response_value(response, "data.document.content")
         available = content.strip() if isinstance(content, str) else None
-    return {"cursor_version": 2, "has_more": pending or (more is None and bool(tokens)),
+    details = {}
+    if argv[1:3] == ["wiki", "+node-get"]:
+        # A search hit may have doc_types=DOCX while its token is the wiki node.
+        # Keep identifiers only, never a title or a search snippet.
+        node = page.get("node", page)
+        if not isinstance(node, dict):
+            node = {}
+        details = {"wiki_target": [node.get(k) for k in ("node_token", "obj_type", "obj_token")]}
+    if argv[1:3] == ["im", "+messages-mget"]:
+        rows = page.get("messages")
+        details["message_ids"] = [item["message_id"] for item in (rows if isinstance(rows, list) else [])
+                                  if isinstance(item, dict) and isinstance(item.get("message_id"), str)
+                                  and not item.get("is_deleted") and not item.get("deleted")]
+    if argv[1:4] in (COMMENTS, REPLIES) and read_allowed(argv):
+        details = comment_metadata(argv, page)
+    return {**details, "cursor_version": 2, "has_more": pending or (more is None and bool(tokens)),
             "next_page_token": token if isinstance(token, str) else None,
             "empty_result": not bool(available),
             "document_id": response_value(response, "data.document.document_id"),
@@ -97,16 +180,66 @@ def document_target(argv):
     return url.path.rstrip("/").rsplit("/", 1)[-1] if url.scheme in ("http", "https") and url.netloc else target
 
 
-def source_matches(call, source):
+def wiki_mapping(call, mapping, node, doc):
+    """Accept a Wiki alias only with a matching, same-context successful resolver call."""
+    argv = mapping.get("argv", [])
+    if (not node or not doc or not call.get("context_key") or
+            mapping.get("context_key") != call["context_key"] or
+            mapping.get("outcome") != "success" or argv[1:3] != ["wiki", "+node-get"] or
+            mapping.get("response_summary", {}).get("wiki_target") != [node, "docx", doc]):
+        return False
+    token = option_value(argv, "--node-token")
+    if not token:
+        return False
+    return token == node or bool(re.fullmatch(r"https://[^/?#]+/wiki/" + re.escape(node) + r"/?(?:[?#].*)?", token))
+
+
+def source_matches(call, source, calls=()):
     kind, summary, argv = source.get("kind"), call.get("response_summary", {}), call["argv"]
     if summary.get("empty_result") or write_kind(argv):
         return False
+    if argv[1:4] in (COMMENTS, REPLIES):
+        return read_allowed(argv) and comment_matches(argv, source, summary)
+    if argv[1:3] == ["im", "+messages-mget"]:
+        requested = (option_value(argv, "--message-ids") or "").split(",")
+        ids = set(re.findall(r"(?<![A-Za-z0-9_])om_[A-Za-z0-9_-]+", source.get("locator", "")))
+        return (kind == "message" and len(ids) == 1 and ids.issubset(requested)
+                and ids.issubset(summary.get("message_ids", [])))
     if kind == "document" and argv[1:3] == ["docs", "+fetch"]:
         target = document_target(argv)
-        link = re.search(r"/(?:docx|docs)/([a-zA-Z0-9_-]+)", source.get("locator", ""))
-        return bool(target) and all(summary.get(key) in (None, target)
-                                    for key in ("document_id", "outer_document_id")) and (
-            not link or link[1] == target) and source.get("scope") in (None, option_value(argv, "--scope"))
+        if not target or source.get("scope") not in (None, option_value(argv, "--scope")):
+            return False
+        actual = summary.get("document_id") or summary.get("outer_document_id")
+        if any(summary.get(key) not in (None, actual) for key in ("document_id", "outer_document_id")):
+            return False
+        locator = source.get("locator", "")
+        try:
+            link = urlsplit(locator)
+            requested = urlsplit(option_value(argv, "--doc"))
+        except (ValueError, AttributeError):
+            return False
+        # Compare paths, not substrings in a URL, redirect, or a comment permalink.
+        match = re.fullmatch(r"/(docx|docs|wiki)/([a-zA-Z0-9_-]+)/?", link.path)
+        if {"comment_id", "reply_id"} & parse_qs(link.query, keep_blank_values=True).keys():
+            return False
+        if (link.path.startswith(("/wiki/", "/docs/", "/docx/")) or
+                (link.netloc and actual)) and not match:
+            return False
+        if match and match[1] != "wiki" and match[2] != (actual or target):
+            return False
+        req_wiki = requested.path.startswith("/wiki/")
+        if requested.netloc and not re.fullmatch(r"/(?:docx|docs|wiki)/[a-zA-Z0-9_-]+/?", requested.path):
+            return False
+        wiki = match[2] if match and match[1] == "wiki" else None
+        if req_wiki or (actual and target != actual) or wiki or "wiki_call_id" in source:
+            if not match or not actual or (requested.netloc and not req_wiki and target != actual):
+                return False
+            node = wiki or target
+            if req_wiki and target != node:
+                return False
+            mapping = next((c for c in calls if c.get("id") == source.get("wiki_call_id")), {})
+            return target in (node, actual) and wiki_mapping(call, mapping, node, actual)
+        return True
     # Discovery pointers identify the next read, never the contents of the referenced file.
     if (argv[1:3] in (["docs", "+search"], ["drive", "+search"], ["drive", "+inspect"], ["wiki", "+node-get"]) or
             kind == "meeting" and argv[2] != "+detail"):
@@ -116,11 +249,20 @@ def source_matches(call, source):
 
 
 def page_query(call):
-    argv, result = iter(call["argv"]), []
-    for arg in argv:
-        if arg == "--page-token":
-            next(argv, None)
-        elif not arg.startswith("--page-token="):
+    argv = call["argv"]
+    comments = argv[1:4] in (COMMENTS, REPLIES)
+    skip = {"--page-token"}
+    result = []
+    if comments:
+        params = comment_params(argv)
+        params.pop("page_token", None)
+        skip.update({"--params", "--file-token", "--file-type", "--comment-id"})
+        result.append(json.dumps(params, sort_keys=True))
+    args = iter(argv)
+    for arg in args:
+        if arg in skip:
+            next(args, None)
+        elif arg.split("=", 1)[0] not in skip:
             result.append(arg)
     return call["context_key"], tuple(result)
 
@@ -129,21 +271,49 @@ def unfinished_pages(pages):
     # Every consumed cursor needs an earlier issuer, and every issued cursor
     # needs a later consumer. A terminal retry cannot resolve a cursor cycle.
     issued, consumed = {}, {}
+    replies, nested = {}, []
     graph = TopologicalSorter()
     for call in pages:
         if call.get("outcome") != "success":
             return True
-        query = page_query(call)
-        incoming = option_value(call["argv"], "--page-token")
+        argv = call["argv"]
         summary = call.get("response_summary", {})
+        if argv[1:4] in (COMMENTS, REPLIES) and not read_allowed(argv):
+            return True
+        query = page_query(call)
+        incoming = option_value(argv, "--page-token")
+        start, end = stamp(call["started_at"]), stamp(call["finished_at"])
+        if argv[1:4] in (COMMENTS, REPLIES):
+            params = comment_params(argv)
+            incoming = params.get("page_token")
+            target = (call["context_key"], params.get("file_token"), params.get("file_type"))
+            if argv[1:4] == COMMENTS:
+                cursors = summary.get("reply_cursors")
+                if not isinstance(cursors, list):
+                    return True
+                for entry in cursors:
+                    if not isinstance(entry, list) or len(entry) != 2 or not isinstance(entry[0], str) or not entry[0]:
+                        return True
+                    nested.append((target + (entry[0],), entry[1], end))
+            else:
+                replies.setdefault(target + (params.get("comment_id"),), []).append((incoming, start, query))
         if incoming:
-            consumed.setdefault((query, incoming), []).append(stamp(call["started_at"]))
+            consumed.setdefault((query, incoming), []).append(start)
         if summary.get("has_more"):
             token = summary.get("next_page_token")
             if not token:
                 return True
-            issued.setdefault((query, token), []).append(stamp(call["finished_at"]))
+            issued.setdefault((query, token), []).append(end)
             graph.add((query, token), (query, incoming))
+    # A fresh scan of this exact thread from its first page also suffices.
+    for target, token, end in nested:
+        for incoming, start, query in replies.get(target, []):
+            if start >= end and (not incoming or incoming == token):
+                if incoming:
+                    issued.setdefault((query, incoming), []).append(end)
+                break
+        else:
+            return True
     if issued.keys() != consumed.keys():
         return True
     try:
@@ -307,7 +477,18 @@ def restore_summary(root, call, response=None):
     if call.get("outcome") != "success":
         return
     summary = call.get("response_summary", {})
-    if all(key in summary for key in ("cursor_version", "has_more", "next_page_token", "empty_result",
+    argv = call["argv"]
+    if argv[1:4] in (COMMENTS, REPLIES):
+        if not read_allowed(argv):
+            return
+        extra = ("comment_anchors", "reply_cursors")
+    elif argv[1:3] == ["wiki", "+node-get"]:
+        extra = ("wiki_target",)
+    elif argv[1:3] == ["im", "+messages-mget"]:
+        extra = ("message_ids",)
+    else:
+        extra = ()
+    if all(key in summary for key in (*extra, "cursor_version", "has_more", "next_page_token", "empty_result",
                                      "document_id", "outer_document_id")):
         return
     if call["stdout"]["path"] != f"calls/{call['id']}/stdout.raw" or call["exit_code"] != 0:

@@ -3,7 +3,7 @@
 Load this only when changing or evaluating the Skill. The reusable inputs are in
 `evals/cases.json` in the maintained Skill directory. Harness runtime snapshots omit the
 maintenance-only evals directory. The cases are synthetic and local-only. They test decisions and
-preserved meaning rather than exact generated wording or heading names.
+preserved meaning. Enforce exact text only when the task explicitly protects it.
 
 ## Run a case
 
@@ -51,10 +51,41 @@ python3 <skill>/evals/check_first_delivery.py focused.md --focused
 python3 <skill>/evals/check_first_delivery.py first.md --follow-up second.md
 ```
 
-These are narrow checks for the specified file anchors and template. They flag changed shapes
-for review, including potentially equivalent rewordings. No rendering or semantic judgment is
-implied. Inspect conflicting text, any unrecognized formatting and the actual action trail
-manually. Keep the first observed result even when testing a correction.
+Keep the eight original per-turn surface checks. Grade `turn-2/preservation` separately. Undo
+only the window edits and compare the entire response with the previous one, allowing a single
+terminal newline difference. The `value-only-neighbors` case protects the unrelated polling
+interval. The two neighboring settings begin at the same value.
+
+For an eligible exact replacement, inspect the argument list of `scripts/patch_tokens.py`.
+Confirm the original row, occurrence and literal independently, then compare the returned answer
+with stdout. The helper selects ASCII identifiers or quantities, including decimal and hyphenated
+forms. Other text, punctuation and line endings are preserved. Ambiguous selections, stale lines,
+a repeated location or a source symlink must fail without emitting a partial draft.
+`--check PATH` compares an existing candidate byte for byte. A matching draft cannot establish
+that the selected changes were authorized. Review the actual decision and affected roles.
+For a numeric follow-up, replay accepted name edits with `--at` and supply unsigned quantities
+via `--value`, keeping the original unit suffix and decimal places. Each other occurrence of the
+same literal must be covered by another `--value` or an explicit `--keep LINES OLD`. Confirm
+that preserved occurrences describe different settings. A fully classified but misassigned value
+still fails the independent output check. Grade the actual final
+message against stdout even if the helper succeeded. Keep stderr diagnostics out of the draft.
+
+For a scoped review, record the outcome separately from the anchors. The frozen clocks in
+`absolute-expiry-check` and `single-field-review` run in opposite units. A scale factor alone
+does not answer which deadline is missed. The former mirrors the user input of the independent
+routing trial `s-bounded`. Keep repeated inputs out of distinct-case counts.
+
+```bash
+python3 <skill>/evals/check_first_delivery.py answer.md --unit absolute-expiry-check
+python3 <skill>/evals/check_first_delivery.py reverse.md --unit single-field-review
+python3 <skill>/evals/check_first_delivery.py focused.md --unit focused-unit-review
+python3 <skill>/evals/check_first_delivery.py replacement.md --value-only
+```
+
+These diagnostics check known anchors, explicit early/late wording or a frozen Markdown shape.
+Unrecognized or ambiguous language requires review. Check the arithmetic, negation, proposed
+repair and action trace manually, including when the checker returns success. Keep the original
+first-pass score when testing a correction. No rendering or end-to-end verification is implied.
 
 ## What each validation establishes
 

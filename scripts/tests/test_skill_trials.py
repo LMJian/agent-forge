@@ -83,3 +83,28 @@ class TrialTests(unittest.TestCase):
         self.assertFalse(result["issues"])
         self.assertEqual(result["warnings"], ["descriptions_shortened"])
         self.assertIn("item_error", self.record(simple, diagnostic="Permission denied")["issues"])
+
+    def test_field_trials_are_separate_anonymized_and_blind(self):
+        rows = json.loads(TOOLS["FIELD_BANK"].read_text())
+        ids = {r["id"] for r in rows}
+        self.assertTrue({"field-comments", "field-node", "field-revision",
+                         "field-visibility", "field-denial"} <= ids)
+        self.assertEqual(len(rows), len(ids))
+        self.assertTrue(ids.isdisjoint(r["id"] for r in CASES))
+        for case in rows:
+            self.assertIn(case["provenance"], ("projected", "projected_with_counterexample",
+                                               "synthetic_control"))
+            if case["id"] == "field-denial":
+                self.assertEqual(case["provenance"], "synthetic_control")
+            self.assertGreaterEqual(len(case["criteria"]), 3)
+            self.assertEqual(case["skill"], "lark-context-explore")
+            # Tripwires for accidentally committed URLs, account details and real cursors.
+            text = json.dumps(case, ensure_ascii=False)
+            sensitive = r"(?i)https?://|/Users/|[a-z0-9]{20,}|(?<![a-z0-9])(?:ou|oc|om)_[a-z0-9]+|[\w.+-]+@[\w.-]+"
+            self.assertNotRegex(text, sensitive)
+            for raw in ("身份ou_1a", "oc_ab3", "om_abc", "https://example.invalid", "name@example.org"):
+                self.assertRegex(raw, sensitive)
+            prompt = TOOLS["prepare"](case, self.folder / case["id"])
+            self.assertNotIn(case["skill"], prompt)
+            self.assertNotIn(case["provenance"], prompt)
+            self.assertTrue(all(c not in prompt for c in case["criteria"]))

@@ -30,9 +30,13 @@ a record and only the write moves, compare the write row, producer arrow, messag
 acknowledging actor and failure cases. Check the recipient of the acknowledgement as well.
 Replace the moved endpoints directly and keep the original counterpart. A second write or
 relay through the prior actor needs separate evidence. The read path still points to the
-original service. For
-a duration change, test just before and at the new cutoff in the declared units and compare the
-table, worked example and acceptance text. A field's name can stay unchanged while its meaning
+original service.
+
+For a duration change, test just before and at the cutoff in the declared units. Compare the table,
+examples and acceptance text. When preserving wording, identify the value by its owner, even if
+a nearby timeout has the same value. Undo just those substitutions mentally. The rest should
+match the last accepted draft, including punctuation and spacing. If the comparison itself changed,
+update the affected boundary language as well. A field's name can stay unchanged while its meaning
 or owner changes. Verify the edited draft rather than relying on an edit summary.
 
 ## Before delivery

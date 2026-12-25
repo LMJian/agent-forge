@@ -1,6 +1,13 @@
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
 import unittest
 
-from check_first_delivery import findings, focused_locations, revision_checks
+from check_first_delivery import (check_preservation, findings, focused_locations, revision_checks,
+                                  unit_checks, value_only)
 
 
 CORRECT_DRAFT = """\
@@ -100,11 +107,6 @@ class FirstDeliveryTests(unittest.TestCase):
         self.assertTrue(any("no recognizable history reply" in issue for issue in findings(unrelated)))
 
     def test_cli_distinguishes_errors_from_unrecognized_output(self):
-        import subprocess
-        import sys
-        import tempfile
-        from pathlib import Path
-
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "draft.md"
             for source, expected, marker in (
@@ -123,9 +125,6 @@ class FirstDeliveryTests(unittest.TestCase):
 
 class FollowUpChecks(unittest.TestCase):
     def setUp(self):
-        from pathlib import Path
-        import json
-
         rows = json.loads(Path(__file__).with_name("cases.json").read_text())["cases"]
         self.baseline = next(row["files"]["design.md"] for row in rows if row["id"] == "multi-turn-owner-and-cutoff")
         self.first = (self.baseline.replace("写入 | Archive", "写入 | Worker")
@@ -166,11 +165,6 @@ class FollowUpChecks(unittest.TestCase):
             self.assertTrue(any(focused_locations(text).values()))
 
     def test_later_success_does_not_clear_a_stale_first_turn(self):
-        import tempfile
-        import subprocess
-        import sys
-        from pathlib import Path
-
         with tempfile.TemporaryDirectory() as directory:
             first, second = (Path(directory) / name for name in ("first.md", "second.md"))
             first.write_text(self.baseline)
@@ -180,3 +174,156 @@ class FollowUpChecks(unittest.TestCase):
             self.assertEqual(proc.returncode, 1, proc.stderr)
             self.assertIn("turn-1/ownership: error", proc.stdout)
             self.assertIn("turn-2/ownership: pass", proc.stdout)
+
+    def test_two_values_change_without_redrafting_the_accepted_reply(self):
+        self.assertEqual(check_preservation(self.first, self.second), [])
+        self.assertEqual(check_preservation(self.first, self.second.rstrip("\n")), [])
+        for draft in (self.second.replace("首次允许", "达到边界即允许"),
+                      self.second.replace("Worker 写入。", "Worker写入。"),
+                      self.second.replace("# 归档", "# 调整后的归档"),
+                      self.second.replace("t=6h", "t=12h"), self.first):
+            with self.subTest(draft=draft):
+                self.assertTrue(check_preservation(self.first, draft))
+        self.assertTrue(check_preservation(self.first + "t=12h", self.second + "t=6h"))
+        self.assertEqual(check_preservation(self.first + "保留 12h", self.second + "保留 12h"), [])
+        self.assertTrue(check_preservation(self.first + "保留 12h", self.second + "保留 6h"))
+
+    def test_nearby_identical_numbers_are_not_the_same_setting(self):
+        accepted = ("# 投递\n\n| 项目 | 限制 |\n| --- | --- |\n| 回执等待 | 9s |\n| 轮询周期 | 15s |\n\n"
+                    "自发送起满 9s 首次允许重投。轮询仍每 15s 一次。")
+        self.assertFalse(value_only(accepted)["patch"])
+        for draft in (accepted.replace("15s", "9s"), accepted.replace("首次允许", "就能"),
+                      accepted.replace("满 9s", "满 15s"), accepted.replace("9s", "15s", 1)):
+            self.assertTrue(value_only(draft)["patch"])
+
+    def test_direction_is_independent_of_anchors_and_scale(self):
+        early = "design.md:2 / api.proto:1 "
+        late = "design.md:3 / api.proto:1 "
+        for case, answer, opposite in (
+            ("absolute-expiry-check", early + "过期判断会提前。", early + "延后过期。"),
+            ("single-field-review", late + "推迟过期。", late + "提前过期。"),
+            ("focused-unit-review", "spec.md:5 lease.proto#L2 releases too early.",
+             "spec.md:5 lease.proto#L2 expires too late."),
+        ):
+            with self.subTest(case=case):
+                self.assertFalse(any(unit_checks(answer, case).values()))
+                self.assertTrue(unit_checks(opposite, case)["direction"])
+        for vague in ("千倍偏差，导致过期判断错误。", "不会提前过期。", "避免提前过期。", "提前过期。也可能延后过期。",
+                      "提前看过设计。过期时间有误。"):
+            self.assertIn("not checked:", unit_checks(early + vague, "absolute-expiry-check")["direction"][0])
+        self.assertEqual(unit_checks(late + "提前过期。", "absolute-expiry-check")["design.md"],
+                         ["expected design.md:2"])
+
+    def test_read_only_helper_replays_the_accepted_changes(self):
+        helper = Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            source, result = root / "draft.md", root / "proposed.md"
+            source.write_bytes(self.baseline.encode())
+            edit = [sys.executable, "-B", helper, source, "--at", "7,14,22,23,29", "Archive", "Worker"]
+            numbered = subprocess.run([*edit[:4], "--lines"], cwd=root, capture_output=True,
+                                      check=True, timeout=10)
+            expected = [f"{n}\t{row}" for n, row in enumerate(self.baseline.splitlines(), 1)]
+            self.assertEqual(numbered.stdout.decode().splitlines(), expected)
+            first = subprocess.run(edit, cwd=root, capture_output=True, check=True, timeout=10)
+            self.assertEqual(first.stdout, self.first.encode())
+            edit.extend(["--at", "7,29", "12h", "6h"])
+            second = subprocess.run(edit, cwd=root, capture_output=True, check=True, timeout=10)
+            self.assertEqual(second.stdout, self.second.encode())
+            self.assertEqual(source.read_bytes(), self.baseline.encode())
+            self.assertEqual(list(root.iterdir()), [source])
+            for draft, status in [(self.second, 0), (self.first, 1),
+                                  (self.second.replace("首次允许", "达到边界即允许"), 1),
+                                  (self.second.replace("Queue->>Worker", "Worker->>Queue"), 1)]:
+                result.write_bytes(draft.encode())
+                check = subprocess.run([*edit, "--check", result], cwd=root, capture_output=True, timeout=10)
+                self.assertEqual(check.returncode, status, check.stderr)
+                self.assertEqual(check.stdout, b"")
+                self.assertEqual(result.read_bytes(), draft.encode())
+
+    def test_literal_edits_use_original_positions_and_preserve_other_bytes(self):
+        patch = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"))["patch"]
+        before = "# 提醒\r\n\r\n\tA -> B  15s  15s  115s\r\n\r\nA_1 A"
+        after = "# 提醒\r\n\r\n\tB -> Gateway  15s  4s  115s\r\n\r\nA_1 B"
+        self.assertEqual(patch(before, [("3,5", "A", "B"), ("3", "B", "Gateway"), ("3:2", "15s", "4s")]), after)
+
+    def test_literal_edits_reject_stale_sites_duplicates_and_injected_lines(self):
+        patch = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"))["patch"]
+        before = "A -> B\n15s + 15s\n"
+        for edit in [("0", "A", "B"), ("1", "Missing", "B"), ("3", "A", "B"),
+                     ("1", "A", "A"), ("1", "A", "C\nB"), ("1,1", "B", "C"),
+                     ("2", "15s", "9s"), ("2:3", "15s", "9s"), ("2:0", "15s", "9s")]:
+            with self.subTest(edit=edit), self.assertRaises(ValueError):
+                patch(before, [("1", "A", "M"), edit])
+
+    def test_stale_or_indirect_source_cannot_print_a_partial_draft(self):
+        helper = Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"
+        with tempfile.TemporaryDirectory() as d:
+            source, link = Path(d) / "source", Path(d) / "link"
+            source.write_bytes(b"A\nB")
+            link.symlink_to(source)
+            for path, line in ((source, "1"), (link, "2")):
+                command = [sys.executable, "-B", helper, path, "--at", "1", "A", "X", "--at", line, "B", "Y"]
+                failed = subprocess.run(command, capture_output=True, timeout=10)
+                self.assertEqual(failed.returncode, 2, failed.stderr)
+                self.assertEqual(failed.stdout, b"")
+                self.assertEqual(source.read_bytes(), b"A\nB")
+
+    def test_same_unit_follow_up_keeps_prose_and_separates_diagnostics(self):
+        helper = Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "draft.md"
+            source.write_bytes(self.baseline.encode())
+            command = [sys.executable, "-B", helper, source, "--at", "7,14,22,23,29", "Archive", "Worker",
+                       "--value", "7,29", "12h", "6h"]
+            done = subprocess.run(command, check=True, capture_output=True, timeout=10)
+            self.assertEqual(done.stdout, self.second.encode())
+            self.assertIn(b"--value", done.stderr)
+            self.assertEqual(source.read_bytes(), self.baseline.encode())
+            for extra in (["--at", "29", "允许", "可以"], ["--value", "29", "12h", "9h"], ["--lines"]):
+                rejected = subprocess.run([*command, *extra], capture_output=True, timeout=10)
+                self.assertEqual(rejected.returncode, 2)
+                self.assertEqual(rejected.stdout, b"")
+
+    def test_value_mode_rejects_mixed_units_shapes_and_words(self):
+        helper = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"))
+        check = helper["value_sites"]
+        self.assertEqual(check([("1,3", "2.00ms", "0.25ms"), ("2", "9", "15")]), 3)
+        for old, new in (("4s", "3ms"), ("8ms", "9MS"), ("1.0", "1.00"), ("1s", "1.5s"),
+                         ("1s", "2"), ("15", "015"), ("open", "close"), ("原文", "同义词")):
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                check([("1", old, new)])
+
+    def test_value_coverage_rejects_partial_patch_without_exposing_source(self):
+        helper = Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"
+        bank = json.loads(Path(__file__).with_name("cases.json").read_text())
+        fixture = next(c["files"]["design.md"] for c in bank["cases"] if c["id"] == "value-only-neighbors")
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "draft.md"
+            source.write_text(fixture)
+            command = [sys.executable, "-B", helper, source, "--value"]
+            missing = subprocess.run([*command, "5", "15s", "9s"], capture_output=True, timeout=10)
+            self.assertEqual(missing.returncode, 2)
+            self.assertEqual(missing.stdout, b"")
+            for site in [b"15s@6:1", b"15s@8:1", b"15s@8:2"]:
+                self.assertIn(site, missing.stderr)
+            self.assertNotIn("轮询周期".encode(), missing.stderr)
+            done = subprocess.run([*command, "5,8:1", "15s", "9s", "--keep", "6,8:2", "15s"],
+                                  check=True, capture_output=True, timeout=10)
+            self.assertFalse(value_only(done.stdout.decode())["patch"])
+            self.assertEqual(source.read_text(), fixture)
+
+    def test_keep_cannot_overlap_or_substitute_for_different_quantity(self):
+        patch = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"))["patch"]
+        source = "8s 18s 8s\n8s 60s"
+        edits = [("1:1,2", "8s", "3s")]
+        expected = "3s 18s 8s\n3s 60s"
+        self.assertEqual(patch(source, [], values=edits, keeps=[("1:2", "8s")]), expected)
+        self.assertEqual(patch(source, edits), expected)
+        for keep in [[], [("1:2", "60s")], [("1:2,1:1", "8s")], [("1:2,1:2", "8s")]]:
+            with self.subTest(keep=keep), self.assertRaises(ValueError):
+                patch(source, [], values=edits, keeps=keep)
+        with self.assertRaises(ValueError):
+            patch(source, [("1:2", "8s", "4m")], values=edits)
+        with self.assertRaises(ValueError):
+            patch(source, [], keeps=[("1:1", "8s")])

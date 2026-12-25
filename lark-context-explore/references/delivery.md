@@ -49,3 +49,22 @@ checks 在 start 时固定，应从提交的 XML 选择标题、关键结论等�
 脚本沿 visibility_locator 从原始 JSON 取值，并与 run.delivery.expected_visibility（默认 creator）比较。只接受 data 或 data.app 下的 scope、visibility、access_scope、visibility_scope 范围字段，多个值互相冲突或无法识别时暂停。若 CLI 使用不同的创建者枚举，先根据已读官方命令说明记录对应的 expected_visibility 和依据；不能把全租户/指定成员值改称创建者范围。扩大受众必须取得独立授权，不执行 +access-scope-set 来消除差异。无法可靠映射时保留未确认，停止发布。
 
 check 的 delivery_missing 分别报告未绑定的历史操作、输入版本变化、缺少成功调用/回读、权限未核验。正文、XML 或图更新后，旧成功回执不会证明当前版本已交付；保留旧操作历史，按用户对更新目标的授权另行处理，不能清空历史重复 create。
+
+## 已授权的单段替换如何离线核对
+
+此工具只比较现有文件，不执行写入，不替代创建账本、正文语义复核或批注核对。只有对明确 Docx 及指定修改已有授权时才能执行相应操作。若写入超时、修订冲突或结果未知，先核对原操作，不能据此重复提交。
+
+在受保护的本机目录保存原生 JSON 标准输出和实际退出码。先后两次为同一 Docx 的 `docs +fetch --scope full --detail with-ids --doc-format xml`。中间为绑定原修订号的 `docs +update --command str_replace`。有敏感文本时直接在受信本地进程中调用模块函数 `check_document_update(before, receipt, after, doc_id=..., old=..., new=..., before_exit=..., receipt_exit=..., after_exit=...)`，前三项传解析后的 JSON 对象，避免把敏感值写入命令历史。
+
+```bash
+python3 -B <技能目录>/scripts/check_document_update.py \
+  --before before.json --receipt update.json --after after.json \
+  --doc-id DocFixture --old '原文字样' --new '修订字样' \
+  --before-exit 0 --receipt-exit 0 --after-exit 0
+```
+
+只有三次退出均为 0、本人身份成功、返回同一目标、相邻整数修订、写入回执 `data.result=success` 且 `data.warnings=[]` 才能通过。写入目标仅按观察到的 `https://子域.larkoffice.com/docx/令牌` 严格匹配。原词须唯一且位于带 ID 的顶层纯文本段落中，替换后完整 XML 须逐字一致，所有其他锚点与内容保持原样。仅支持单行、非空、标准 XML 文本转义，不跨标签。拒绝 DTD、实体声明、处理指令、注释、CDATA、重复 JSON 键和超过 4 MiB 的单个文件。
+
+CLI 仅输出状态和数值，退出 0 表示本地核对通过。缺项、未知格式和非零退出均无法验证。省略退出码表示调用方已另行确认成功。仅凭标准输出无法证明实际命令、读取范围、授权或回执真实性。原始文件与标识不得直接放入公开样本。
+
+后续授权修改可能使创建时的验收原句过期。例如初版 v3 已核实，随后 v4 改了时间。原创建记录仍保留 v3 绑定，读回 v4 后，合并检查可报告旧版核验失效。不要删除新回执或重写旧检查项。分别报告创建时的核验与新版本的替换核验，不能把旧版通过当成现版通过。创建账本本身不登记更新操作，也不能证明更新权限。

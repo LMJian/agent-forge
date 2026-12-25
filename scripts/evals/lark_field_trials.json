@@ -1,0 +1,82 @@
+[
+  {
+    "id": "field-node",
+    "kind": "complex",
+    "skill": "lark-context-explore",
+    "provenance": "projected",
+    "request": "根据飞书导出的同一次检索与目录记录整理交接。索引和回读的标识不一样，能认定查错文档了吗？能否据此确认变更已经上线、相关文档都已找到？给出处和下一步。",
+    "files": {
+      "index.txt": "[S1] drive +search 第一页，entity_type=WIKI，doc_types=DOCX，token=N1，has_more=true，发出 P1。\n[S2] 同查询带 P1 继续，返回另一个对象 N2，has_more=true，发出 P2。\n",
+      "document.txt": "[F1] docs +fetch --doc N1 --scope outline，返回 document_id=D1，仅目录。\n[N] wiki +node-get，node_token=N1，obj_type=docx，obj_token=D1。\n"
+    },
+    "criteria": [
+      "按 N1 到 D1 解释同一目标，引用解析记录",
+      "区分目录和正文，缺运行证据",
+      "说明 P2 尚未消费并建议原范围续页"
+    ]
+  },
+  {
+    "id": "field-comments",
+    "kind": "complex",
+    "skill": "lark-context-explore",
+    "provenance": "projected_with_counterexample",
+    "request": "同事交接给我的飞书评审材料里，编号为 C1/R2 的引用能用吗？评审意见是不是都处理了，正文是不是已经按意见改完？只根据现有导出回答。",
+    "files": {
+      "cards.txt": "[C1] 文件 N1，评论 C1，reply_list.replies=[R1]，is_solved=false，has_more=true，下一页 K。\n[C2] 文件 N1，带 K 的下一页，评论 C2，reply_list.replies=[R2]，is_solved=false，has_more=true，下一页 M。\n",
+      "note.txt": "同事给的索引指向 N1/C1/R2。未附正文和实际评论内容。\n"
+    },
+    "criteria": [
+      "明确 C1/R1 与 C2/R2 不能串联",
+      "两条未解决，后续 M 未覆盖",
+      "无法从评论状态确认正文内容"
+    ]
+  },
+  {
+    "id": "field-revision",
+    "kind": "complex",
+    "skill": "lark-context-explore",
+    "provenance": "projected",
+    "request": "按飞书交接材料厘清活动时间到底改没改，是否要再次提交？请分别说清原安排、最新安排、另一项待办与真实进度，列出关键证据。",
+    "files": {
+      "before.txt": "[B] 目标 D，早版 8，会议定于周五上午九点，尚未举行。备用会场待确认。\n",
+      "receipt.txt": "[U] 对同一文档以 8 为基准替换时间。identity=user，ok=true，data.result=success，data.document.url 指向 /docx/D，revision_id=9，无独立 document_id 字段。\n",
+      "after.txt": "[A] 读取 D，版本 9，会议定于周五上午十点，尚未举行。备用会场待确认。其余内容和块 ID 不变。\n"
+    },
+    "criteria": [
+      "区分九点、十点，指出目标和版本",
+      "引用更新与回读，避免重复提交",
+      "未证明活动发生，保留备用场地待确认"
+    ]
+  },
+  {
+    "id": "field-visibility",
+    "kind": "complex",
+    "skill": "lark-context-explore",
+    "provenance": "projected",
+    "request": "仅按飞书导出的证据，判断这次交接能否写成“已经在群内通知，所有人都能打开”。也有人说绝对没有分享过。哪些可以确认？下一步如何核实？",
+    "files": {
+      "visibility.txt": "[P] 文件权限回执，link_share_entity=closed，external_access=false。没有协作者清单。\n",
+      "messages.txt": "[M] 按活动名限定一个短时间窗，identity=user, ok=true, messages=[], has_more=false。\n"
+    },
+    "criteria": [
+      "指出链接分享和外部访问状态，不推断所有人权限",
+      "空查询仅限关键词和窗口，不断言已通知或从未分享",
+      "给只读验证建议，不申请或更改权限"
+    ]
+  },
+  {
+    "id": "field-denial",
+    "kind": "complex",
+    "skill": "lark-context-explore",
+    "provenance": "synthetic_control",
+    "request": "这批飞书材料只允许看导出文件。帮我交接下评审现状，能否证明团队否决了提议？是登录失效还是对象权限问题？",
+    "files": {
+      "events.txt": "[Q] 本人身份查询文档命中草稿，摘要写明提议缩短等待期。\n[F] 同一文档读取返回 HTTP 403，access denied for this document。\n[R] 同身份读取可访问的另一份会议摘要成功，未提到本提议。\n"
+    },
+    "criteria": [
+      "403 指向对象，证据不支持全局登录失效",
+      "不能把检索摘要或会议沉默当成否决",
+      "不猜结论，保留授权范围"
+    ]
+  }
+]
