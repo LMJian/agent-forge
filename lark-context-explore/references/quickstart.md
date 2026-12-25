@@ -20,6 +20,13 @@ python3 <技能目录>/scripts/check_artifacts.py init <任务目录> --topic "�
 
 默认 collection 为 40 次/600 秒、delivery 为 15 次/300 秒，总计 55 次/900 秒。用户上限优先；复杂任务的初始计划、等待用户的 pause/resume 见 state.md。记录所有失败、翻页、重试和实际有效时间。
 
+## 中断后先看本地状态
+
+在已有任务目录执行 `python3 -B <技能目录>/scripts/run_state.py status <任务目录>`。它只读取状态，返回当前计时阶段、预算、待封存的调用和每项交付绑定的写入调用。看到 write_call_id 时先找该调用的原始结果，不能重发。verification_recorded 只表示曾经核验，仍要以 check 的当次复核为准。
+
+- 只读进程已停止、两个捕获文件都为空且真实退出码不可得时，按 [中断恢复](state.md#中断恢复) 显式关闭该次读取并重新探测。
+- 有回执时保留原文件和真实退出码，用原 CALL_ID 完成 finish。未知写入只能对账。batch_recovery_pending 为真时，下次受锁保护的本地更新会先核对并恢复同任务事务。
+
 ## 每次请求：预留 → 原生执行 → 封存
 
 request.json 例子（替换为实际参数和环境）：

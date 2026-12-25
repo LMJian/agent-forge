@@ -26,6 +26,8 @@ ID 和 URL 必须来自该次成功调用的原始 JSON 中对应的字段。创
 
 超时记 unknown，保留旧 ID/输入指纹。对账找到唯一对象后，result 可带 reconciled=true、reason 与 checks，引用实际 token 的 docs +fetch、已定位应用的 access-scope-get 或已知 release 的 release-get 回执，更新原尝试而不重新 create。仍需做后续 verify。明确失败使用实际失败 call_id；只有可靠对账证明未应用、写明 reason 才可 confirmed_not_applied=true 并重试一次。本地记录器只认可与原请求绑定的明确否定回执。对直接写入，要求响应 `ok=false`、`identity=user`、`data.status=rejected`、`data.applied=false` 且未返回已创建对象。发布状态对账时，无论成功还是失败，版本 ID 都须来自本次原始提交回执。超时后自行提供的旧版本不能用于对账。确认可以重发还要求最新同应用同版本的状态为 failed 且 applied=false。以上是本地判定条件，不能假设平台一定提供这些字段，更不能补造字段。无可靠否定回执时保留不确定性，不重发。空搜索不证明未写入；同一 inflight 写入不能再次预留。脚本不自动重试、不删除对象、不改变权限。
 
+重试必须沿用同一主文件、同一组输入摘要和原有检查项。对账先核对初次写入与后续回读返回的应用或文档 ID，不能以不同对象的同名内容代替。文档 ID 和 URL 分别来自对象对应字段，不能取父级信息。发布回执如果包含状态，只有 finished 且未明确标为未生效时才支持已发布结论。pending 或失败时即使附带 URL 也不能作为成功回执。
+
 ## 窄回读与可见范围
 
 回读和对账需使用本次写入之后的查询，不能沿用写入前的探测。文档创建成功后，窄读实际 token 对应的关键结论和图结果。operation verify 从原始响应的 `data.document.content` 核验关键文本，并核对回读对象和 revision。

@@ -21,6 +21,37 @@ class ReconContractTests(unittest.TestCase):
         exec(compile(self.cases[case]["files"][file], file, "exec"), namespace)
         return namespace
 
+    def test_two_consumers_have_distinct_first_failures_for_one_event_schema(self):
+        key = "cross-service-event-version-skew"
+        files = self.cases[key]["files"]
+        send = self.code(key, "producer/send.py")["publish"]
+        consume = self.code(key, "billing/worker.py")["consume"]
+        clients = json.loads(files["sdk/clients.json"])
+        config = json.loads(files["billing/resolved.json"])
+        observations = json.loads(files["observations.json"])
+        old, new = (clients[config[region]["client"]] for region in ("east", "west"))
+        self.assertEqual(old["order.paid"], new["order.paid"])
+        self.assertEqual(consume(send("A"), old, config["gates"], "east"), "unsupported")
+        self.assertEqual(consume(send("A"), new, config["gates"], "east"), "reverse")
+        self.assertEqual(consume(send("B"), new, config["gates"], "west"), "queued_for_review")
+        self.assertEqual(consume(send("B"), new, {"west": True}, "west"), "reverse")
+
+        def receipts(event):
+            return [row["result"] for row in observations
+                    if row["event_id"] == event and row["step"] == "consume"
+                    and row["build"] == config[row["region"]]["build"]]
+
+        self.assertEqual(receipts("A"), ["unsupported"])
+        self.assertEqual(receipts("B"), [])
+        self.assertEqual(receipts("B-2"), ["queued_for_review"])
+        observations[-1]["event_id"] = "B"
+        self.assertEqual(receipts("B"), ["queued_for_review"])
+
+    def test_single_fact_case_is_self_contained(self):
+        row = self.cases["direct-caller-fact"]
+        self.assertEqual(row["files"], {})
+        self.assertIn("def checkout(): return submit()", row["request"])
+
     def test_directory_case_has_a_real_ignored_target_and_a_public_control(self):
         row = self.cases["directory-coverage-and-sensitive-inputs"]
         ignored = "src/" + row["files"]["src/.ignore"].strip()

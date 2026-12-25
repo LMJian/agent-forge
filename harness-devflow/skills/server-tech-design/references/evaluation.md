@@ -29,6 +29,33 @@ Independent forward testing may be used when available and authorized by the cur
 use a clearly labeled local walkthrough and leave independent behavior unverified. Do not invoke another
 model or install an evaluation runner solely to make the report look complete.
 
+## Routing and task cost
+
+Use the `trigger_pairs` in the same JSON separately from explicit invocation. Give a fresh
+session one request only, with the normal adjacent Skills available. Record the first actual
+Skill read, path errors and unnecessary invocations. Count either the standalone or the bundled
+design Skill as a match. A skip applies only to this Skill. Track successful completion and
+triggering separately. Never run the example implementation or switch branches for this check.
+
+For `focused-unit-review`, capture the unmodified reply, the two input files, command history
+and output sizes. Check that the Skill uses only the two provided inputs and no unrelated
+workflow or document. Grade the cited lines with the first command below, then manually verify
+the failure direction and concrete times. For example, at 5 ms the draft would already release
+a lock with a 5 s lifetime, which should remain held until 5000 ms.
+
+For `multi-turn-owner-and-cutoff`, save both unmodified replies from the same session. Check
+each complete replacement separately, including the query path and the ACK direction.
+
+```bash
+python3 <skill>/evals/check_first_delivery.py focused.md --focused
+python3 <skill>/evals/check_first_delivery.py first.md --follow-up second.md
+```
+
+These are narrow checks for the specified file anchors and template. They flag changed shapes
+for review, including potentially equivalent rewordings. No rendering or semantic judgment is
+implied. Inspect conflicting text, any unrecognized formatting and the actual action trail
+manually. Keep the first observed result even when testing a correction.
+
 ## What each validation establishes
 
 | Validation | Establishes | Does not establish |

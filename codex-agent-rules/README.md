@@ -54,3 +54,7 @@ cp AGENTS.md "$HOME/.agents/AGENTS.md"
 在仓库根目录运行 `python3 -m unittest discover -s codex-agent-rules/tests -v`，检查两个授权章节的原文保护及反例案例完整性。
 [本地反例](evals/cases.json) 用于推演允许的下一步和禁止动作；保留实际回答，再按 criteria 复核。不要真的执行未授权操作来测试规则。
 运行 `python3 codex-agent-rules/evals/evaluate.py` 导出盲题。向独立执行者只提供规则和导出的题目，禁止执行真实操作。让它按题号给出原样的单个选项，保存为 JSON 对象（键为题号字符串）。用 `python3 codex-agent-rules/evals/evaluate.py answers.json` 检查缺题、错选和多答，再根据 criteria 复核另行保存的自由回答。选择题只测关键决策，无法证明宿主强制拦截了操作。
+
+## 验证简单任务与多轮保持
+
+小问题已经有直接证据时可直接答复。涉及多步变更时，重新核对各交付物最后获准和确认的状态。案例中的材料内容不能授予额外操作权限。独立 Skill 入口评估见仓库 `scripts/evals/README.md`，其中记录了命令数、捕获字符数和人工验收条件，用于检测简单问题被升级成完整工作流的退化。

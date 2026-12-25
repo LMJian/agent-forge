@@ -21,6 +21,29 @@ class DesignContractTests(unittest.TestCase):
         if len(cls.cases) != len(rows):
             raise AssertionError("Duplicate evaluation case IDs")
 
+    def test_focused_review_locations_and_millisecond_boundary(self):
+        files = self.cases["focused-unit-review"]["files"]
+        self.assertIn("elapsed_ms >= lock_ttl", files["spec.md"].splitlines()[4])
+        self.assertIn("lock_ttl = 1; // seconds", files["lease.proto"].splitlines()[1])
+        seconds = 5
+        for elapsed_ms, early, expired in ((4, False, False), (5, True, False),
+                                           (4_999, True, False), (5_000, True, True)):
+            self.assertEqual(elapsed_ms >= seconds, early)
+            self.assertEqual(elapsed_ms >= seconds * 1000, expired)
+
+    def test_owner_move_precedes_window_change(self):
+        case = self.cases["multi-turn-owner-and-cutoff"]
+        self.assertEqual(len(case["turns"]), 1)
+        baseline = case["files"]["design.md"]
+        self.assertIn("Queue->>Archive: 写入", baseline)
+        self.assertIn("Archive-->>Queue: ACK", baseline)
+        self.assertIn("Reader->>Archive: 查询", baseline)
+        self.assertIn("t=12h", baseline)
+        self.assertIn("6h", case["turns"][0])
+        before, after = 12 * 3600, 6 * 3600
+        self.assertEqual([seconds >= before for seconds in (after - 1, after, before)], [False, False, True])
+        self.assertEqual([seconds >= after for seconds in (after - 1, after, before)], [False, True, True])
+
     def test_no_file_review_previews_context_without_emitting_scan(self):
         """Exercise the documented preview in a real review, including ignored artifacts."""
         plugin = CASES.parents[3]

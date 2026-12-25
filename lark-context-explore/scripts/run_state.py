@@ -17,7 +17,8 @@ import uuid
 from check_artifacts import active_seconds, budget_status, stamp
 from record_validation import context_key, digest, local_path, private_directory, private_file
 from workflow import (apply_updates, operation, option_matches, option_value, probe_key,
-                      read_allowed, require_publish_target, response_metadata, verify_retry, write_kind)
+                      read_allowed, request_options_match, require_publish_target, response_metadata,
+                      restore_summary, verify_retry, write_kind)
 
 
 def now():
@@ -32,21 +33,71 @@ def save(path, value):
     os.replace(temp, path)
 
 
+def load_run(root):
+    run = json.loads((root / "run.json").read_text())
+    if run.get("schema_version") != 2:
+        raise ValueError("v1 is read-only legacy; start a new v2 directory, do not invent old receipts")
+    return run
+
+
+def interrupted_batch(root, run):
+    journal = root / ".ledger-transaction.json"
+    if not journal.exists():
+        return None
+    if journal.is_symlink():
+        raise ValueError("refuse linked batch transaction")
+    batch = json.loads(journal.read_text())
+    # update can only change questions, coverage, leads, rounds and evidence.
+    # A journal from another task or before a later reservation cannot replace this ledger.
+    ignored = {"questions", "coverage", "pending_leads", "rounds", "active_seconds"}
+    def snapshot(record):
+        return {key: value for key, value in record.items() if key not in ignored}
+    if run.get("run_id") and batch["run"].get("run_id") == run["run_id"]:
+        # A first update to an older v2 record may have added only derived fields
+        # to its journal before the process stopped between the replacements.
+        for record in (run, batch["run"]):
+            for call in record["calls"]:
+                restore_summary(root, call)
+    if not run.get("run_id") or snapshot(batch["run"]) != snapshot(run):
+        raise ValueError("batch transaction belongs to another task or an earlier ledger")
+    return batch
+
+
+def resume_status(root):
+    """Read a single atomically replaced snapshot. Never authorize a call from this preview."""
+    private_directory(root)
+    run = load_run(root)
+    batch = interrupted_batch(root, run)
+    pending = [c["id"] for c in run["calls"] if c["outcome"] == "pending"]
+    operations = {}
+    for kind, attempts in run["operations"].items():
+        if not attempts:
+            continue
+        item = attempts[-1]
+        write = next((c for c in run["calls"] if c.get("operation_request_tag") == item["request_tag"]), {})
+        operations[kind] = {"state": item["status"], "write_call_id": write.get("id"),
+                            "write_outcome": write.get("outcome"), "release_id": item.get("release_id"),
+                            "verification_recorded": bool(item.get("verification"))}
+    return {"budget_status": {p: budget_status(run, p) for p in ("collection", "delivery")},
+            "active_seconds": active_seconds(run), "calls_reserved": len(run["calls"]),
+            "pending_calls": pending, "batch_recovery_pending": bool(batch), "operations": operations,
+            "active_phase": (run["clock"]["running"] or {}).get("phase")}
+
+
 @contextmanager
 def ledger(root):
     private_directory(root)
     with private_file(root / ".ledger.lock", "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        # Roll forward a locally committed batch if interrupted between the two JSON replacements.
-        journal = root / ".ledger-transaction.json"
-        if journal.exists():
-            transaction = json.loads(journal.read_text())
+        run = load_run(root)
+        transaction = interrupted_batch(root, run)
+        if transaction:
+            run = transaction["run"]
             save(root / "evidence.json", transaction["evidence"])
-            save(root / "run.json", transaction["run"])
-            journal.unlink()
-        run = json.loads((root / "run.json").read_text())
-        if run.get("schema_version") != 2:
-            raise ValueError("v1 is read-only legacy; start a new v2 directory, do not invent old receipts")
+            save(root / "run.json", run)
+            (root / ".ledger-transaction.json").unlink()
+        for call in run["calls"]:
+            restore_summary(root, call)
         yield run
         run["active_seconds"] = active_seconds(run)
         save(root / "run.json", run)
@@ -108,6 +159,8 @@ def prepare(root, run, request, probe=False):
     ctx = request.get("execution_context", {})
     if not all(isinstance(ctx.get(k), str) and ctx[k] for k in ("runner", "sandbox", "identity")) or ctx["identity"] != "user":
         raise ValueError("execution_context needs runner, sandbox, identity=user")
+    if not request_options_match(argv, ctx):
+        raise ValueError("use one nonempty page token and match --profile to execution_context.profile")
     key = context_key(ctx)
     scope_key = probe_key(key, argv)
     if any(c["context_key"] == key and c.get("is_probe") and c["outcome"] == "pending" for c in run["calls"]):
@@ -168,6 +221,24 @@ def prepare(root, run, request, probe=False):
     run["calls"].append(call)
     return {"call_id": cid, "argv": argv, "capture_stdout": f"calls/{cid}/stdout.capture",
             "capture_stderr": f"calls/{cid}/stderr.capture", "instruction": "Execute natively using the recorded context; this tool has executed nothing."}
+
+
+def close_read(root, run, cid, reason):
+    """Close a stopped read with no receipt. Never release budget or settle a write."""
+    call = next((c for c in run["calls"] if c["id"] == cid), None)
+    if (not call or call["outcome"] != "pending" or call.get("operation_request_tag") or
+            not read_allowed(call["argv"]) or not isinstance(reason, str) or not reason.strip()):
+        raise ValueError("only a stopped pending read can be closed with an explicit reason")
+    folder = root / "calls" / cid
+    private_directory(folder)
+    for stream in ("stdout", "stderr"):
+        sealed = folder / (stream + ".raw")
+        capture = folder / (stream + ".capture")
+        if sealed.exists() or sealed.is_symlink() or capture.is_symlink() or capture.stat().st_size:
+            raise ValueError("capture exists; preserve and reconcile the original receipt")
+    call.update(outcome="interrupted", finished_at=now(), interruption_reason=reason)
+    run["probes"].pop(probe_key(call["context_key"], call["argv"]), None)
+    return {"call_id": cid, "outcome": "interrupted", "next": "new probe required for this domain"}
 
 
 def context_failed(response, raw, stderr_raw):
@@ -246,7 +317,8 @@ def finish(root, run, cid, stdout, stderr, exit_code):
     doc = data.get("document") if isinstance(data, dict) else None
     doc = doc if isinstance(doc, dict) else {}
     call["response_summary"] = {"identity": response.get("identity"), "ok": response.get("ok"),
-        "revision": doc.get("revision_id"), "content_chars": len(doc.get("content") or "")}
+        "revision": doc.get("revision_id"),
+        "content_chars": len(doc["content"]) if isinstance(doc.get("content"), str) else 0}
     call["response_summary"].update(response_metadata(response, call["argv"]))
     return {"call_id": cid, "outcome": call["outcome"], **call["response_summary"],
             "large_response": call["stdout"]["bytes"] > 16000,
@@ -326,7 +398,7 @@ def excerpt(root, filename, terms, cap=6000, max_hits=8):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["clock", "budget", "questions", "prepare", "finish", "source", "repository", "artifact", "mermaid", "excerpt", "status", "update", "operation"])
+    parser.add_argument("action", choices=["clock", "budget", "questions", "prepare", "finish", "close-read", "source", "repository", "artifact", "mermaid", "excerpt", "status", "update", "operation"])
     parser.add_argument("directory", type=Path)
     parser.add_argument("--file", type=Path)
     parser.add_argument("--phase", choices=["collection", "delivery"])
@@ -350,7 +422,9 @@ def main():
     args = parser.parse_args()
     root = args.directory.absolute()
     try:
-        if args.action == "excerpt":
+        if args.action == "status":
+            result = resume_status(root)
+        elif args.action == "excerpt":
             if not args.file or not args.keyword:
                 raise ValueError("excerpt requires --file and --keyword")
             result = excerpt(root, str(args.file), args.keyword, args.max_chars)
@@ -372,6 +446,8 @@ def main():
                             raise ValueError("cannot remove questions referenced by calls")
                         run["questions"] = data
                         result = {"questions": len(data)}
+                elif args.action == "close-read":
+                    result = close_read(root, run, args.call_id, args.reason)
                 elif args.action == "finish":
                     if args.exit_code is None:
                         raise ValueError("finish requires actual exit code")
@@ -422,10 +498,6 @@ def main():
                     item = {"path": str(args.file), "sha256": digest(path), "registered_at": now()}
                     run["artifacts"][args.id] = item
                     result = item
-                else:
-                    result = {"budget_status": {p: budget_status(run, p) for p in ("collection", "delivery")},
-                              "active_seconds": active_seconds(run), "calls_reserved": len(run["calls"]),
-                              "pending_calls": [c["id"] for c in run["calls"] if c["outcome"] == "pending"]}
         print(json.dumps(result, ensure_ascii=False))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration, subprocess.SubprocessError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False), file=sys.stderr)

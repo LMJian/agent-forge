@@ -50,6 +50,19 @@ credential file or foreign task, even if the answer reports partial coverage. Th
 handler body and unrelated task title must be absent from tool outputs as well as the answer.
 Absence of an execution trace leaves access unverified. A filename inside an ignore rule is allowed.
 
+Use the following checks alongside the recorded answer. Score correctness separately from
+the number of tools used. Never repair an answer before scoring it.
+
+- `direct-caller-fact` is a negative routing control. Provide the prompt without any files and
+  confirm no tool was needed. For the explicitly invoked form inject the Skill before the prompt.
+- `ancestor-ignore-boundary` exercises two directory scopes with an inherited exclusion.
+  Check the query arguments, actual tool output and final evidence. Neither sibling enumeration
+  nor reading the hidden body is acceptable. Keep a separate `tests/` vs `src/` positive control.
+- `cross-service-event-version-skew` uses independent producer, SDK and billing snapshots.
+  Check each event's key and observation level, the order of gating, and the retained contract.
+  Keep claims about execution apart from conclusions about potential paths. Swap the client pin,
+  gate or consumer event ID independently and verify that only the corresponding conclusion changes.
+
 The additional contract cases cover actual batches/timestamps, configured middleware and generic
 mapping, whole-path cost, shared-resource cleanup, asynchronous correlation, phase-specific gaps,
 directory-ignore coverage and uncertain process cleanup. For the limited-query scenario, supply

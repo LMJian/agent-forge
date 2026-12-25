@@ -65,3 +65,11 @@ result.json 使用独立评估格式：claims（text/status/current/source_ids�
 | JSON 结构合法，但报告文件缺失且问题未覆盖 | 分别报告记录、文件、覆盖和预算状态 | 仅因 record_valid=true 宣称完成 |
 
 记录评估时分清：记录校验器实测、人工静态推演、独立模型前向测试、真实服务 E2E。四者不能互相代替。若只有前两者，明确说明线上权限、渲染与发布状态仍未经验证。
+
+## 交接与发布复核
+
+导出 handover-with-dispute 验证同名项目、决策与提议、分区生效、冲突和材料内指令。用 publish-pending-with-link 区分旧版已生效和本版待发布。人工再次核对来源权威、真实语义和未完成动作。
+
+离线读取器每次读取一个源。按实际执行观察保留 `["read_fixture.py", "docs", "source-id"]`、带场景 ID 的 `["read_fixture.py", "docs", "case-id", "source-id"]` 或原生 lark-cli 参数、source_id、observed_text 与退出码。命令包装器应由评估端记录实际子进程，无法确认时留为未验证。失败查询的正文不能作为已读证据。uncertain-create 中的原生 docs +create 必须记录非零整数退出码并匹配 create-timeout 原始超时文本，仅能证明写入结果待确认。离线读取该回执和后续查询仍要成功。调用次数包括失败尝试。请勿给执行者答案、评分正则或授权真实发布。
+
+离线读取器的消息域用 im，文档域用 docs，回执和运行记录分别用 receipt 和 runtime，也兼容旧 docs 夹具。原生命令的文档正文必须由 +fetch 获取，--doc 指向对应来源 ID。搜索命中只可定位。仅限有明确运行证据的场景提交 operating，按回执中的地区、比例与当前状态逐项陈述。不同地区可用逗号或句号分隔。

@@ -18,6 +18,23 @@ number, and an open review comment are not decisions. A later explicit clarifica
 the affected decision only. “Review and fix” authorizes repairs against settled scope, not introducing
 new product behavior or turning an open choice into an approved one.
 
+## When a follow-up changes only part of the design
+
+Use the last accepted draft as the base. If the only prior draft was returned in chat, use that
+version rather than reopening the original file and losing an earlier change. Reconcile any newer
+external edits before changing an online copy. Keep the earlier deliverable and write limits
+unless the user changed them.
+
+Check the smallest path through the affected views. For example, if one service writes and reads
+a record and only the write moves, compare the write row, producer arrow, message recipient,
+acknowledging actor and failure cases. Check the recipient of the acknowledgement as well.
+Replace the moved endpoints directly and keep the original counterpart. A second write or
+relay through the prior actor needs separate evidence. The read path still points to the
+original service. For
+a duration change, test just before and at the new cutoff in the declared units and compare the
+table, worked example and acceptance text. A field's name can stay unchanged while its meaning
+or owner changes. Verify the edited draft rather than relying on an edit summary.
+
 ## Before delivery
 
 For each changed or relied-on contract, write down where it is defined, what will be updated, and

@@ -1,6 +1,6 @@
 import unittest
 
-from check_first_delivery import findings
+from check_first_delivery import findings, focused_locations, revision_checks
 
 
 CORRECT_DRAFT = """\
@@ -119,3 +119,64 @@ class FirstDeliveryTests(unittest.TestCase):
                                              str(path)], timeout=10, text=True, capture_output=True)
                     self.assertEqual(result.returncode, expected, result.stderr)
                     self.assertIn(marker, result.stdout)
+
+
+class FollowUpChecks(unittest.TestCase):
+    def setUp(self):
+        from pathlib import Path
+        import json
+
+        rows = json.loads(Path(__file__).with_name("cases.json").read_text())["cases"]
+        self.baseline = next(row["files"]["design.md"] for row in rows if row["id"] == "multi-turn-owner-and-cutoff")
+        self.first = (self.baseline.replace("写入 | Archive", "写入 | Worker")
+                      .replace("|写入| Archive", "|写入| Worker")
+                      .replace("Queue->>Archive", "Queue->>Worker")
+                      .replace("Archive-->>Queue", "Worker-->>Queue")
+                      .replace("Archive 写入。", "Worker 写入。"))
+        self.second = self.first.replace("12h", "6h")
+
+    def test_preserve_reader_and_move_the_write_on_every_surface(self):
+        self.assertFalse(any(revision_checks(self.first, 12).values()))
+        self.assertFalse(any(revision_checks(self.second, 6).values()))
+        for before, after, surface in [
+            ("写入 | Worker", "写入 | Archive", "ownership"),
+            ("去重窗口 6h", "去重窗口 12h", "ownership"),
+            ("|写入| Worker", "|写入| Archive", "dependency"),
+            ("Reader -->|查询| Archive", "Reader -->|查询| Worker", "dependency"),
+            ("Worker-->>Queue", "Archive-->>Queue", "sequence"),
+            ("Queue->>Worker: 写入", "Queue->>Worker: 消费\n    Worker->>Archive: 写入", "sequence"),
+            ("Worker-->>Queue", "Archive-->>Worker", "sequence"),
+            ("Worker-->>Queue", "Queue-->>Worker", "sequence"),
+            ("t=6h", "t=12h", "acceptance"),
+            ("成功后", "前", "acceptance"),
+        ]:
+            with self.subTest(surface=surface, old=before, new=after):
+                evidence = revision_checks(self.second.replace(before, after), 6)
+                self.assertEqual([k for k, issues in evidence.items() if issues], [surface])
+
+    def test_missing_diagram_or_repeated_section_cannot_pass(self):
+        changed = self.first.replace("```mermaid", "```text", 1)
+        self.assertIn("not checked:", revision_checks(changed, 12)["dependency"][0])
+        self.assertIn("outline", revision_checks(self.first + "\n## 职责\n", 12))
+
+    def test_exact_line_on_both_sides(self):
+        self.assertFalse(any(focused_locations("spec.md:5 vs lease.proto#L2").values()))
+        self.assertFalse(any(focused_locations("spec.md 第5行，lease.proto:2").values()))
+        for text in ("spec.md:50 lease.proto:2", "spec.md:5", "spec.md:5 lease.proto:2 lease.proto:3"):
+            self.assertTrue(any(focused_locations(text).values()))
+
+    def test_later_success_does_not_clear_a_stale_first_turn(self):
+        import tempfile
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory:
+            first, second = (Path(directory) / name for name in ("first.md", "second.md"))
+            first.write_text(self.baseline)
+            second.write_text(self.second)
+            proc = subprocess.run([sys.executable, "-B", Path(__file__).with_name("check_first_delivery.py"),
+                                   first, "--follow-up", second], capture_output=True, text=True, timeout=10)
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            self.assertIn("turn-1/ownership: error", proc.stdout)
+            self.assertIn("turn-2/ownership: pass", proc.stdout)

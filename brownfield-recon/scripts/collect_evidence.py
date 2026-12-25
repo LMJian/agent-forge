@@ -7,6 +7,7 @@ import argparse
 import collections
 import datetime as dt
 import io
+from fnmatch import fnmatchcase
 from itertools import islice
 import json
 import math
@@ -24,6 +25,7 @@ from typing import Any, Iterable
 
 
 SCHEMA_VERSION = "brownfield-recon-evidence-v1"
+IGNORE_NAMES = (".ignore", ".rgignore")
 SKIP_DIRS = {
     ".git",
     ".artifacts",
@@ -203,8 +205,50 @@ def normalize_scopes(root: Path, scopes: list[str]) -> list[str]:
     return sorted(set(result))
 
 
+def ancestor_excludes(rule: Path, directory: Path) -> bool:
+    """rg treats an explicit directory as a new root, even if that directory is ignored.
+
+    Check only whether this path (or an intermediate directory) could be excluded.
+    Leave rules on its contents to rg. Never enumerate an ancestor's other children.
+    """
+    if rule.is_symlink() or not rule.is_file() or rule.stat().st_size > 65536:
+        return True
+    relative = directory.relative_to(rule.parent)
+    for line in rule.read_text(encoding="utf-8-sig").splitlines():
+        pattern = line.rstrip(" ")
+        if not pattern or pattern.startswith(("#", "!")):
+            continue
+        # Do not try to reproduce recursive, escaped, alternated or class patterns.
+        # Re-inclusions cannot justify inspecting a previously excluded directory.
+        first, _, rest = pattern.removeprefix("/").partition("/")
+        if rest and not any(c in first for c in "*?\\[{") and first != relative.parts[0]:
+            continue  # Unrelated anchored prefix, e.g. docs/[0-9] when inspecting src/.
+        if pattern.startswith("**/") and "/" not in pattern[3:].rstrip("/"):
+            pattern = pattern[3:]  # A basename such as *.map, matched at any depth.
+        if any(mark in pattern for mark in ("\\", "[", "{")):
+            return True
+        if pattern.removeprefix("/") == relative.as_posix() + "/**":
+            continue  # Excludes only descendants. Let rg handle any re-inclusions.
+        if "**" in pattern:
+            # A required literal component absent from the path rules out this
+            # exclusion, e.g. **/tests/** cannot exclude the directory src/.
+            literal = {part for part in pattern.split("/") if part and not ("*" in part or "?" in part)}
+            if literal.difference(relative.parts):
+                continue
+            return True
+        pattern = pattern.removesuffix("/")
+        if "/" in pattern:
+            candidates = (p.as_posix() for p in [relative, *relative.parents] if p.parts)
+        else:
+            candidates = relative.parts
+        if any(fnmatchcase(name, pattern.removeprefix("/")) for name in candidates):
+            return True
+    return False
+
+
 def fallback_files(root: Path, scopes: list[str] | None = None, *,
-                   deferred: set[str] | None = None, errors: list[str] | None = None) -> list[str]:
+                   deferred: set[str] | None = None, errors: list[str] | None = None,
+                   excluded: set[str] | None = None) -> list[str]:
     """Walk only unambiguous subtrees. Never approximate ignore rules by reading more files."""
     files: set[str] = set()
     deferred = deferred if deferred is not None else set()
@@ -219,14 +263,31 @@ def fallback_files(root: Path, scopes: list[str] | None = None, *,
             if source_file_allowed(root, scope):
                 files.add(Path(scope).as_posix())
             continue
-        if any((directory / rule).exists() for directory in start.parents
-               for rule in (".ignore", ".rgignore")):
-            deferred.add(scope)
+        if any((start / name).is_symlink() for name in IGNORE_NAMES):
+            onerror("skipped directory with symlinked ignore file: " + scope)
+            continue
+        inherited = [d / name for d in start.parents for name in IGNORE_NAMES
+                     if (d / name).is_symlink() or (d / name).exists()]
+        if inherited:
+            try:
+                blocked = any(not rule.is_relative_to(root) or ancestor_excludes(rule, start)
+                              for rule in inherited)
+            except (OSError, UnicodeError):
+                blocked = True
+            if blocked:
+                if excluded is not None:
+                    excluded.add(scope)
+            else:
+                deferred.add(scope)
             continue
         for current, dirs, names in os.walk(start, onerror=onerror):
             current_path = Path(current)
-            if ".ignore" in names or ".rgignore" in names:
-                deferred.add(current_path.relative_to(root).as_posix())
+            if any(name in names or name in dirs for name in IGNORE_NAMES):
+                rel_dir = current_path.relative_to(root).as_posix()
+                if any((current_path / name).is_symlink() for name in IGNORE_NAMES):
+                    onerror("skipped directory with symlinked ignore file: " + rel_dir)
+                else:
+                    deferred.add(rel_dir)
                 dirs.clear()
                 continue
             dirs[:] = [d for d in dirs if d not in SKIP_DIRS
@@ -239,23 +300,69 @@ def fallback_files(root: Path, scopes: list[str] | None = None, *,
     return sorted(files)
 
 
+def deferred_prunes(root: Path, deferred: set[str], errors: list[str]) -> set[str]:
+    """rg follows nested ignore-file links even without --follow.
+
+    Inspect directory entries only, never file contents or link targets. Keep the
+    actual ignore matching (including re-inclusions) with rg. Exclude unsafe
+    directories themselves: a glob on their contents lets rg open the link first.
+    """
+    pending = [root / scope for scope in deferred]
+    pruned = set()
+    while pending:
+        directory = pending.pop()
+        rel = directory.relative_to(root).as_posix()
+        children = []
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.name in IGNORE_NAMES and not entry.is_file(follow_symlinks=False):
+                        pruned.add(rel)
+                        errors.append("skipped directory with non-regular ignore file: " + redact(rel)[:200])
+                        break
+                    if entry.name in SKIP_DIRS or not entry.is_dir(follow_symlinks=False):
+                        continue
+                    child = directory / entry.name
+                    name = child.relative_to(root).as_posix()
+                    if is_sensitive(name):
+                        pruned.add(name)
+                    elif name not in deferred:
+                        children.append(child)
+        except OSError as exc:
+            pruned.add(rel)
+            errors.append(redact(str(exc))[:240])
+        if rel not in pruned:
+            pending.extend(children)
+    return pruned
+
+
 def list_files(root: Path, warnings: list[str], scopes: list[str] | None = None,
                coverage: dict[str, Any] | None = None) -> list[str]:
-    deferred, errors, reasons = set(), [], []
-    files = fallback_files(root, scopes, deferred=deferred, errors=errors)
-    if deferred:
+    deferred, excluded, errors, reasons = set(), set(), [], []
+    files = fallback_files(root, scopes, deferred=deferred, errors=errors, excluded=excluded)
+    if excluded:
+        reasons.append("ancestor_ignore")
+        warnings.append("ancestor ignore rules excluded or may exclude these directory scopes: "
+                        + ", ".join(sorted(excluded)[:5])[:320])
+    if deferred or excluded:
         reasons.append("ignore_rules")
         warnings.append("directory scope may exclude files under .ignore/.rgignore; "
                         "only explicitly scoped files bypass ignore rules")
+    if deferred:
         if shutil.which("rg"):
             cmd = ["rg", "--files", "-0", "--hidden", "--no-ignore-vcs", "--no-config"]
             for directory in sorted(SKIP_DIRS):
-                cmd.extend(["-g", f"!{directory}/**", "-g", f"!**/{directory}/**"])
-            rc, out, err = run([*cmd, "--", *sorted(deferred)], root)
-            if rc in (0, 1):
-                files.extend(Path(p).as_posix() for p in out.split("\0") if p and source_file_allowed(root, p))
-            else:
-                errors.append(f"rg --files failed: {err.strip() or f'rc={rc}'}")
+                cmd.extend(["-g", f"!**/{directory}/"])
+            pruned = deferred_prunes(root, deferred, errors)
+            for directory in sorted(pruned):
+                cmd.extend(["-g", f"!/{re.escape(directory)}/"])
+            # An empty argument list would make rg scan the entire repository.
+            if deferred - pruned:
+                rc, out, err = run([*cmd, "--", *sorted(deferred - pruned)], root)
+                if rc in (0, 1):
+                    files.extend(Path(p).as_posix() for p in out.split("\0") if p and source_file_allowed(root, p))
+                else:
+                    errors.append(f"rg --files failed: {err.strip() or f'rc={rc}'}")
         else:
             errors.append("rg unavailable; omitted subtrees with ignore rules")
     if errors:
@@ -520,7 +627,7 @@ def keyword_hits(
         safe_files.append(path)
     if skipped["oversized"]:
         warnings.append(f"{skipped['oversized']} source files exceed 2 MiB; content search skipped them")
-    for keyword in keywords:
+    for keyword in dict.fromkeys(keywords):
         hits: list[dict[str, Any]] = []
         started = time.monotonic()
         reasons = [f"skipped_{key}" for key, count in skipped.items() if count]
@@ -808,7 +915,8 @@ def main() -> int:
             "snippet_redaction": "credential assignments, Basic/Bearer credentials and URL userinfo; not a declassification guarantee",
         },
     }
-    rendered = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    # Keep the v1 structure and line breaks. Omit indentation on bounded source queries.
+    rendered = json.dumps(payload, ensure_ascii=False, indent=0 if args.source_only else 2) + "\n"
     if len(rendered.encode("utf-8")) > MAX_REPORT_BYTES:
         warnings.append("1 MiB report limit reached; match samples omitted, narrow scope or reduce --max-hits")
         for group, values in (("fixed", payload["keyword_hits"]), ("regex", payload["regex_keyword_hits"])):

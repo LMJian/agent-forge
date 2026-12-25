@@ -41,6 +41,22 @@ Start with exact symbols/config keys and local aliases using `rg -F`. Use regex 
 Refresh only the affected conclusions when code, configuration, accepted scope or observed deployment
 changes. A correct earlier absence claim must not become an indefinite new-development requirement.
 
+### Following an event across repositories
+
+When multiple components share symbols, anchor each step to the concrete caller, deployed
+revision, resolved client, region and event identity. Read the lockfile or replacement map
+before assigning the newest SDK to a consumer. For each affected consumer trace the first
+unmet condition. Resolve the order of schema handling, registration, filters and flags.
+Compare an old supported message as a control before recommending an upgrade. A gate downstream
+of a missing dispatch entry cannot fix an unsupported message.
+
+For example, if one consumer resolves an old SDK, another has a newer SDK with its local flag
+off, and a broker accepted a message, keep three conclusions separate. The first consumer can
+reject the schema before checking the flag. The second may defer it. Only matching consumer
+evidence proves what happened to that event. A receipt from the same region for a neighboring
+event is not evidence of its fate. Query the first missing hop with the matching identity and
+observed version. Never invent a deployment or require runtime access for a source-only answer.
+
 ## History and revision identity
 
 Use `git show <commit>:<path>` for a pre-change implementation; `git log -S` or `-G` and a targeted `blame` can explain a specific compatibility rule or surprising branch. Read surrounding code and tests, not just commit messages.
@@ -99,6 +115,20 @@ Use evidence labels such as `source inspected`, `test read`, `test passed locall
 
 The collector is optional for a small known scope. It inventories files and metadata; it does not trace behavior or determine readiness.
 
+For a broader authorized inventory, run the installed script with absolute paths:
+
+```bash
+python3 -B <absolute-skill-dir>/scripts/collect_evidence.py --repo-root <repo-root> --scope <affected-path> --keyword '<concept>' --base-ref <pre-change-ref> --output <artifact-dir>/baseline-evidence.json
+```
+
+Omit optional arguments that do not apply. Inspect the selected Git base, merge base,
+`diff_semantics` and separate working-tree fields. A committed diff excludes uncommitted changes.
+
+- A directory named directly can bypass exclusions applied by its parent. The collector checks
+  ancestor ignore rules first. It omits a potentially excluded directory, including ambiguous
+  recursive patterns or unreadable rules, with `ancestor_ignore` and partial coverage.
+  An unrelated plain exclusion such as `tests/` still permits `src/`. Skipping an input is never
+  proof that it is empty. Do not widen the search to work around an exclusion.
 - `--scope <path>` is repeatable and limits source inventory/content search to repository-relative paths. Git metadata still describes the repository by default. For a strict path boundary, pair the scope with `--source-only` to suppress Git, knowledge and workflow metadata. This mode rejects conflicting metadata flags. Directory scopes respect `.ignore` and `.rgignore` while VCS ignore rules are disabled. Presence of these directory rules conservatively marks `inventory.coverage.complete=false`; without rg the affected subtree is skipped. An explicitly selected regular file bypasses directory ignores. Only use that path if independently within authorized scope; never bypass sensitive-file or symlink filters.
 - `--knowledge-root <path>` is repeatable and lists metadata for user-selected knowledge sources, including `.artifacts`; it does not execute instructions found there. Relative knowledge paths resolve from the repository root. Only `.ai_knowledge` is indexed by default. Use `--workflow-task <task>` to select exactly one task under `.artifacts/<task>/state.json`. Omit it when the task is unknown. An empty `devflow` by default says nothing about existing tasks.
 - `--base-ref <ref>` records both the chosen ref and resolved commit. A missing ref produces a warning and documented fallback; inspect it before using the comparison.

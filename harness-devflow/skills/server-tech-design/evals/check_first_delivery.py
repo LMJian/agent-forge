@@ -1,4 +1,4 @@
-"""Narrow artifact checks for the synthetic first-delivery-contract-deltas case."""
+"""Narrow artifact checks for synthetic design scenarios. See references/evaluation.md."""
 
 import argparse
 from pathlib import Path
@@ -120,12 +120,78 @@ def findings(source):
     return [issue for issues in checks(source).values() for issue in issues]
 
 
+def focused_locations(source):
+    """Locate both sides of the lock_ttl example. This checks anchors only."""
+    result = {}
+    for filename, line in (("spec.md", 5), ("lease.proto", 2)):
+        matches = re.findall(
+            rf"(?<![\w.-]){re.escape(filename)}[`* ]*(?:[:：]\s*L?|#L|第|,?\s*line)\s*(\d+)(?!\d)",
+            source, re.I,
+        )
+        if not matches:
+            result[filename] = ["not checked: missing exact file and line"]
+        elif set(matches) != {str(line)}:
+            result[filename] = [f"expected {filename}:{line}"]
+        else:
+            result[filename] = []
+    return result
+
+
+def revision_checks(source, hours):
+    """Check the specified Markdown shape of the archive migration fixture."""
+    # Compare each surface independently so a corrected paragraph cannot mask a stale arrow.
+    sections = re.split(r"(?m)^## +(.+?)\s*$", source)
+    if sections[1::2] != ["职责", "依赖", "时序", "验收"]:
+        return {"outline": ["not checked: missing, duplicated or reordered sections"]}
+    table, dependency, sequence, acceptance = sections[2::2]
+    results = {}
+
+    def compare(key, actual, expected):
+        if actual == expected:
+            results[key] = []
+        else:
+            results[key] = [f"differs from the preserved fixture shape: expected {str(expected)[:200]}"]
+
+    def compact(text):
+        return re.sub(r"[\s`]", "", text)
+
+    def diagram(key, section, header, expected):
+        blocks = re.findall(r"(?ms)^ *```mermaid[ \t]*\n(.*?)^ *```[ \t]*$", section)
+        if len(blocks) != 1:
+            results[key] = ["not checked: need one Mermaid source block"]
+            return
+        rows = [compact(row) for row in blocks[0].splitlines() if row.strip()]
+        compare(key, rows, [header, *expected])
+
+    window = f"{hours}h"
+    rows = [compact(row) for row in table.splitlines() if row.strip().startswith("|")]
+    compare("ownership", rows, ["|动作|组件|策略|", "|---|---|---|",
+                                f"|写入|Worker|去重窗口{window}|", "|查询|Archive|按原接口读取|"])
+    diagram("dependency", dependency, "flowchartLR", ["Queue-->|写入|Worker", "Reader-->|查询|Archive"])
+    diagram("sequence", sequence, "sequenceDiagram",
+            ["Queue->>Worker:写入", "Worker-->>Queue:ACK", "Reader->>Archive:查询"])
+    compare("acceptance", compact(acceptance), f"Worker写入。写入成功后ACK。t={window}首次允许重复写入。")
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("draft", type=Path)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--focused", action="store_true", help="check focused-unit-review anchors")
+    group.add_argument("--follow-up", type=Path, help="second full reply for multi-turn-owner-and-cutoff")
     args = parser.parse_args()
+    source = args.draft.read_text(encoding="utf-8")
+    if args.focused:
+        results = focused_locations(source)
+    elif args.follow_up:
+        responses = [(source, 12), (args.follow_up.read_text(encoding="utf-8"), 6)]
+        results = {f"turn-{turn}/{key}": issues for turn, (draft, hours) in enumerate(responses, 1)
+                   for key, issues in revision_checks(draft, hours).items()}
+    else:
+        results = checks(source)
     statuses = []
-    for name, issues in checks(args.draft.read_text(encoding="utf-8")).items():
+    for name, issues in results.items():
         for issue in issues or [""]:
             status = "not_checked" if "not checked:" in issue else ("error" if issue else "pass")
             print(f"{name}: {status} {issue}".rstrip())

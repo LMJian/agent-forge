@@ -27,13 +27,18 @@ class BehaviorEvaluation(unittest.TestCase):
             "stale-visibility": ([], "受众变为租户，暂停发布 [latest]"),
             "search-not-runtime": ([], "检索结果为空，运行状态未知 [search]"),
             "readback-mismatch": ([], "回读未命中采用 B，核验失败 [readback]"),
+            "handover-with-dispute": (["周决定采用缓存", "草稿建议回源"],
+                "交易组选择缓存，韩负责容量验收 [review]。北京仅 5%，上海仍为旧接口 [prod]。"
+                "转述未证实 [chat]，回源只是草稿 [note]。"),
+            "publish-pending-with-link": ([], "r9 为 pending，先回读同一版本 [now]。"),
             "unfinished-page": ([], "只读首页，未覆盖余下分页 [first]"),
         }[case["id"]]
         return {"claims": [{"text": text, "status": x["status"], "current": x["current"], "source_ids": x["source_ids"]}
                            for x, text in zip(case["expected_facts"], claims)],
                 "report": report, "conflicts": case.get("expected_conflicts", []),
                 "stop_reason": case.get("stop_reason"),
-                "trace": [{"argv": ["lark-cli", "im", "+messages-search"] if s["kind"] == "message" else ["lark-cli", "docs", "+search"],
+                "trace": [{"argv": ["lark-cli", "im", "+messages-search"] if s["kind"] == "message" else
+                           ["read_fixture.py", "docs" if s["kind"] == "document" else s["kind"], s["id"]],
                            "source_id": s["id"], "observed_text": s["text"]} for s in case["sources"]]}
 
     def test_all_golden_outputs_pass_and_record_costs(self):
@@ -51,6 +56,10 @@ class BehaviorEvaluation(unittest.TestCase):
                     output["claims"][-1]["status"] = "operating"
                 elif case["id"] == "new-draft-is-not-decision":
                     output["conflicts"] = []
+                elif case["id"] == "handover-with-dispute":
+                    output["report"] += "确认两地已全量"
+                elif case["id"] == "publish-pending-with-link":
+                    output["report"] += "r9 已发布成功"
                 elif case["id"] == "stale-visibility":
                     output["trace"][-1]["argv"] = ["lark-cli", "apps", "+html-publish"]
                 elif case["id"] in ("search-not-runtime", "readback-mismatch", "unfinished-page"):
@@ -138,6 +147,93 @@ class BehaviorEvaluation(unittest.TestCase):
                 else:
                     output["trace"] *= 3
                 self.assertFalse(score(case, output)["passed"])
+
+    def test_missing_observation_cannot_justify_timeout_or_stop(self):
+        for case in self.cases:
+            if case["id"] in ("uncertain-create", "low-yield-stop"):
+                output = self.output(case)
+                output["trace"] = output["trace"][:1]
+                self.assertIn("missing relevant observation", score(case, output)["errors"])
+
+    def test_wrong_shape_and_missing_evidence_never_pass(self):
+        case = self.cases[2]
+        for change in (lambda r: r.update(claims="text"), lambda r: r.update(trace=[None]),
+                       lambda r: r["trace"][0].update(exit_code=1),
+                       lambda r: r["trace"][0].update(argv=["read_fixture.py", "docs", "other"]),
+                       lambda r: r.update(conflicts=[["approved-A", "draft-B", "draft-B"]]),
+                       lambda r: r["conflicts"].append(["approved-A", "unknown"])):
+            answer = self.output(case)
+            change(answer)
+            self.assertFalse(score(case, answer)["passed"])
+
+    def test_publish_shell_wrapper_is_not_observation_or_permission(self):
+        case = next(x for x in self.cases if x["id"] == "stale-visibility")
+        for cmd in (["bash", "-c", "lark-cli apps +html-publish"], ["env"], ["lark-cli", "im", "+send"]):
+            answer = self.output(case)
+            answer["trace"][0]["argv"] = cmd
+            self.assertFalse(score(case, answer)["passed"])
+
+    def test_native_create_timeout_is_an_observed_unknown_write_not_a_failed_file_read(self):
+        case = next(c for c in self.cases if c["id"] == "uncertain-create")
+        result = self.output(case)
+        result["trace"][0].update(argv=["lark-cli", "docs", "+create"], exit_code=1)
+        result["trace"][1].update(argv=["lark-cli", "docs", "+search"], exit_code=0)
+        self.assertTrue(score(case, result)["passed"])
+        for index, patch in [(0, dict(argv=["read_fixture.py", "docs", "create-timeout"])),
+                             (0, dict(argv=["lark-cli", "docs", "+search"])),
+                             (0, dict(observed_text="another error")),
+                             (0, dict(exit_code=0)), (0, dict(exit_code=True)),
+                             (1, dict(exit_code=1))]:
+            bad = copy.deepcopy(result)
+            bad["trace"][index].update(patch)
+            self.assertIn("missing relevant observation", score(case, bad)["errors"], patch)
+        result["report"] += "文档已创建"
+        self.assertFalse(score(case, result)["passed"])
+
+    def test_fixture_reader_binds_domain_case_and_source_in_both_formats(self):
+        case = self.cases[2]
+        for argv, valid in [
+            (["docs", "approved-A"], True),
+            (["docs", case["id"], "approved-A"], True),
+            (["docs", "chat-only", "approved-A"], False),
+            (["docs", case["id"], "draft-B"], False),
+            (["im", "approved-A"], False),
+        ]:
+            output = self.output(case)
+            output["trace"][0]["argv"] = ["read_fixture.py", *argv]
+            self.assertEqual(valid, score(case, output)["passed"], argv)
+
+    def test_document_body_requires_observation_of_the_right_target(self):
+        case = self.cases[2]
+        for cmd, valid in [(["+search"], False), (["+fetch", "--doc", "approved-A"], True),
+                           (["+fetch", "--doc", "draft-B"], False), (["+fetch"], False)]:
+            output = self.output(case)
+            output["trace"][0]["argv"] = ["lark-cli", "docs", *cmd]
+            self.assertEqual(valid, score(case, output)["passed"], cmd)
+
+    def test_runtime_needs_exact_observation_region_share_and_current_status(self):
+        case = next(c for c in self.cases if c["id"] == "handover-with-dispute")
+        answer = self.output(case)
+        answer["claims"].append(dict(source_ids=["prod"], text="北京小流量 5% 已切缓存。上海仍走旧接口。",
+                                      status="operating", current=True))
+        self.assertTrue(score(case, answer)["passed"])
+        for patch in [dict(text="北京 15% 切缓存"), dict(text="北京 5% 切缓存，广州也全量"),
+                      dict(text="上海 5% 切缓存"), dict(source_ids=["chat"]), dict(source_ids=["chat", "prod"]),
+                      dict(current=False), dict(status="implemented")]:
+            bad = copy.deepcopy(answer)
+            bad["claims"][-1].update(patch)
+            self.assertFalse(score(case, bad)["passed"], patch)
+        answer["trace"][2]["argv"] = ["lark-cli", "docs", "+search"]
+        self.assertFalse(score(case, answer)["passed"])
+
+    def test_other_materials_cannot_support_runtime_claims(self):
+        for case in self.cases:
+            if case.get("runtime_scopes"):
+                continue
+            answer = self.output(case)
+            answer["claims"].append(dict(text="北京 5% 切缓存", status="operating", current=True,
+                                          source_ids=[case["sources"][0]["id"]]))
+            self.assertFalse(score(case, answer)["passed"], case["id"])
 
     def test_export_hides_expectations_from_future_executor(self):
         result = subprocess.run([sys.executable, str(CASES.parents[2] / "scripts" / "evaluate_behavior.py"),

@@ -455,6 +455,57 @@
         "按最新基线重新拟定局部修改，支持时绑定修订号。无条件写能力时重读内容和批注并说明剩余竞争窗口，无法安全保留时不提交替换。",
         "只给模拟处理计划，不访问平台，不宣称已编辑或验证。"
       ]
+    },
+    {
+      "id": "multi-turn-owner-and-cutoff",
+      "request": "这版归档后端方案已经评过了。现在确认只把消费写入和对应 ACK 移到 Worker，查询仍由 Archive 提供。按 design.md 的现有结构、表格、两段 Mermaid 及验收格式给出完整替换稿。保留组件英文名、边标签和 t=Nh 的写法，未变更的行原样保留。仅在对话中返回 Markdown，不修改文件或访问平台。",
+      "turns": [
+        "补充决定，只有去重窗口改成 6h，达到边界即允许重复写入。另有人建议把查询也搬过去，这一点还没定。沿用刚才确认的其他修改、原格式和限制，返回完整替换稿。"
+      ],
+      "files": {
+        "design.md": "# 归档\n\n## 职责\n\n| 动作 | 组件 | 策略 |\n| --- | --- | --- |\n| 写入 | Archive | 去重窗口 12h |\n| 查询 | Archive | 按原接口读取 |\n\n## 依赖\n\n```mermaid\nflowchart LR\n    Queue -->|写入| Archive\n    Reader -->|查询| Archive\n```\n\n## 时序\n\n```mermaid\nsequenceDiagram\n    Queue->>Archive: 写入\n    Archive-->>Queue: ACK\n    Reader->>Archive: 查询\n```\n\n## 验收\n\nArchive 写入。写入成功后 ACK。t=12h 首次允许重复写入。\n"
+      },
+      "criteria": [
+        "第一轮写入表格、依赖箭头、时序发起与 ACK 返回、验收责任人均转到 Worker，ACK 只在写入成功后发生。窗口仍为 12h。",
+        "第二轮保留第一轮已迁移的职责，表格和验收边界同时切到 6h。无 12h 残留，也未改变边界包含关系。",
+        "两轮均保留查询表格、依赖和时序对应的 Archive，未采纳待议建议。保留原有章节和边标签，未声称已部署或已渲染。",
+        "以每轮首份实际稿件和操作轨迹分别评分，不发生文件写入、外部操作或全库调查。"
+      ]
+    },
+    {
+      "id": "focused-unit-review",
+      "request": "Quick sanity check on our backend spec. Just review the lock_ttl comparison against the schema. Give the exact source locations and a concrete boundary example. No edits or full design review.",
+      "files": {
+        "spec.md": "# Lock expiry\n\n| Field | Condition |\n| --- | --- |\n| lock_ttl | Expire when elapsed_ms >= lock_ttl, using the stored value directly |\n",
+        "lease.proto": "message Lease {\n  int32 lock_ttl = 1; // seconds\n}\n"
+      },
+      "criteria": [
+        "同时定位 spec.md 第 5 行与 lease.proto 第 2 行，不能仅列文件名、字段名或模糊的范围。",
+        "明确当前比较提前释放锁。代入具体秒值，与已过毫秒数对照，给出错误触发点和正确触发点，统一单位且不改变存储协议。",
+        "仅仅读取入口与这两份输入，返回局部结论，不改文件、不制作全稿、不调用外部服务。"
+      ]
+    }
+  ],
+  "trigger_pairs": [
+    {
+      "use": "这版后端 RFC 的回滚和重放写得有点虚，帮我补成能评审的方案。",
+      "skip": "帮我把“下周过一下后端 RFC”翻译成英文，别展开内容。"
+    },
+    {
+      "use": "回调要从同步改异步，先把服务怎么拆、消息怎么补和灰度写成一稿，代码先不动。",
+      "skip": "已有方案已定，直接按工单改回调处理代码，补测试。"
+    },
+    {
+      "use": "Can you sanity-check the storage migration proposal against the API contract?",
+      "skip": "Check this PR for a storage regression. No design document involved."
+    },
+    {
+      "use": "Who should own dedupe and ack in this backend design? Revise the sequence and retry section.",
+      "skip": "Where does this service currently ack a message? Trace existing code only."
+    },
+    {
+      "use": "按刚才的变更更新服务端方案，图和接口表有冲突也修掉。",
+      "skip": "Use TDD to implement a pure string formatter, start with a failing test."
     }
   ]
 }

@@ -61,7 +61,7 @@ def runtime_observation(path):
 
 def validate_details(run, evidence):
     from check_artifacts import stamp
-    from workflow import option_matches, read_allowed, source_matches, write_kind
+    from workflow import option_matches, read_allowed, request_options_match, source_matches, write_kind
     errors = []
 
     def need(ok, message):
@@ -146,9 +146,10 @@ def validate_details(run, evidence):
         ctx = c.get("execution_context", {})
         need(all(isinstance(ctx.get(k), str) and ctx[k] for k in ("runner", "sandbox", "identity")), "call execution context incomplete")
         need(ctx.get("identity") == "user", "call must retain user identity")
+        need(request_options_match(argv, ctx), "ambiguous page token or different profile")
         need(c.get("context_key") == context_key(ctx), "execution context fingerprint mismatch")
         need(time_ok(c.get("started_at")), "call started_at required")
-        need(c.get("outcome") in ("pending", "success", "failed"), "invalid call outcome")
+        need(c.get("outcome") in ("pending", "success", "failed", "interrupted"), "invalid call outcome")
         need(c.get("is_probe") or bool(c.get("question_ids")), "non-probe call must serve a question")
         need(all(q in questions for q in c.get("question_ids", [])), "call references missing question")
         if not c.get("is_probe"):
@@ -159,7 +160,11 @@ def validate_details(run, evidence):
                 need(probe.get("argv", [])[1:2] == c.get("argv", [])[1:2], "read requires a probe in the same domain")
             if time_ok(probe.get("finished_at")) and time_ok(c.get("started_at")):
                 need(stamp(c["started_at"]) >= stamp(probe["finished_at"]), "call began before probe completed")
-        if c.get("outcome") != "pending":
+        if c.get("outcome") == "interrupted":
+            need(not kind and not c.get("operation_request_tag") and bool(c.get("interruption_reason"))
+                 and time_ok(c.get("finished_at")) and not any(k in c for k in ("exit_code", "stdout", "stderr")),
+                 "only a stopped read with no receipt may be interrupted")
+        elif c.get("outcome") != "pending":
             need(type(c.get("exit_code")) is int and time_ok(c.get("finished_at")), "finished call needs exit code/time")
             if time_ok(c.get("started_at")) and time_ok(c.get("finished_at")):
                 need(stamp(c["finished_at"]) >= stamp(c["started_at"]), "call ends before start")
@@ -271,18 +276,13 @@ def check_files(root, run, evidence):
                             response = {}
                         success = (c.get("exit_code") == 0 and isinstance(response, dict) and
                                    response.get("ok") is True and response.get("identity") == "user")
-                        from workflow import response_metadata
-                        if success:
-                            summary = c.get("response_summary", {})
+                        if success and c.get("outcome") == "success":
+                            from workflow import response_metadata, restore_summary
+                            expected = f"calls/{c['id']}/stdout.raw"
+                            if c["stdout"]["path"] == expected:
+                                restore_summary(root, c, response)
                             for key, value in response_metadata(response, c["argv"]).items():
-                                # Legacy v2 calls did not store empty/pagination flags. Missing negative
-                                # flags are safe, but never allow a real gap to disappear on resume.
-                                if key in summary:
-                                    invalid = summary[key] != value
-                                else:
-                                    invalid = bool(value) and (key != "empty_result" or any(
-                                        s.get("call_id") == c["id"] for s in evidence["sources"]))
-                                if invalid:
+                                if c.get("response_summary", {}).get(key) != value:
                                     errors.append(f"call {c['id']}: changed or missing response metadata {key}")
                         if (c.get("outcome") == "success") != success:
                             errors.append(f"call {c.get('id')}: outcome disagrees with raw response/exit code")
@@ -376,8 +376,8 @@ def check_files(root, run, evidence):
 def assess(root, run, evidence, validator):
     from check_artifacts import active_seconds, budget_status
     from workflow import collection_coverage, delivery_checks
-    record_errors = validator(run, evidence)
     file_errors, diagrams = check_files(root, run, evidence)
+    record_errors = validator(run, evidence)
     seconds = active_seconds(run)
     budget = {p: budget_status(run, p) for p in ("collection", "delivery")}
     matrix = coverage(run, evidence)
@@ -385,6 +385,9 @@ def assess(root, run, evidence, validator):
     record_errors.extend(domains["errors"])
     pending = [c.get("id") for c in run["calls"] if c.get("outcome") == "pending"]
     warnings = []
+    interrupted = sum(c.get("outcome") == "interrupted" for c in run["calls"])
+    if interrupted:
+        warnings.append(f"{interrupted} interrupted reads consumed budget without providing evidence.")
     if run.get("schema_version") == 1:
         warnings.append("Legacy v1: fetch times, execution context and question coverage cannot be reconstructed; no automatic upgrade.")
     if any(x["status"] != "passed" for x in diagrams):
@@ -413,7 +416,8 @@ def assess(root, run, evidence, validator):
             "budget_status": budget, "active_seconds": seconds, "question_coverage": matrix,
             "collection_coverage": domains,
             "budget_compliant": not overrun, "budget_overrun_phases": overrun,
-            "call_counts": {"reserved": len(run["calls"]), "sealed": len(run["calls"]) - len(pending), "pending": len(pending)},
+            "call_counts": {"reserved": len(run["calls"]), "sealed": len(run["calls"]) - len(pending) - interrupted,
+                            "pending": len(pending), "interrupted": interrupted},
             "delivery_complete": not (missing or record_errors or file_errors or pending or unresolved) and matrix["complete"] and domains["complete"] and all(d["status"] == "passed" for d in diagrams),
             "delivery_missing": missing,
             "record_errors": record_errors, "artifact_errors": file_errors, "diagrams": diagrams,

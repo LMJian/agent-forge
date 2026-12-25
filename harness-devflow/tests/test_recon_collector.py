@@ -118,6 +118,109 @@ class CollectorTests(unittest.TestCase):
             self.assertTrue(exact["inventory"]["coverage"]["complete"])
             rule.unlink()
 
+    def test_inherited_exclusions_are_not_bypassed_by_explicit_directory_arguments(self):
+        self.write("billing/public/routes.py", "visible refund")
+        self.write("billing/private/worker.py", "SECRET refund")
+        self.write("billing/private/nested/worker.py", "SECRET refund")
+        self.write("other/worker.py", "OTHER refund")
+        for rule in ("billing/.ignore", "billing/.rgignore"):
+            for pattern in ("private/", "/private/", "pri*"):
+                with self.subTest(rule=rule, pattern=pattern):
+                    marker = self.write(rule, pattern + "\n")
+                    result = self.cli("--source-only", "--scope", "billing/private",
+                                      "--scope", "billing/private/nested", "--scope", "billing/public",
+                                      "--keyword", "refund")
+                    self.assertEqual([x["path"] for x in result["keyword_hits"]["refund"]],
+                                     ["billing/public/routes.py"])
+                    row = result["searches"]["fixed"]["refund"]
+                    self.assertEqual(row["status"], "partial")
+                    self.assertIn("ancestor_ignore", row["reason_codes"])
+                    self.assertNotIn("SECRET refund", json.dumps(result))
+                    marker.unlink()
+
+    def test_inherited_rules_keep_unrelated_scopes_without_enumerating_siblings(self):
+        self.write(".ignore", "tests/\n**/node_modules/**\n**/*.map\ndocs/[0-9]\nsrc/generated/\n")
+        self.write("tests/order.py", "return TARGET")
+        self.write("src/generated/order.py", "return TARGET")
+        self.write("src/worker.py", "return TARGET")
+        warnings, coverage = [], {}
+        with patch.object(collector.os, "walk", side_effect=AssertionError("unexpected traversal")), \
+                patch.object(collector, "run", wraps=collector.run) as run:
+            files = collector.list_files(self.root, warnings, ["src"], coverage)
+        self.assertEqual(files, ["src/worker.py"])
+        cmd = run.call_args.args[0]
+        self.assertEqual(cmd[cmd.index("--") + 1:], ["src"])
+        self.assertFalse(coverage["complete"])
+        self.assertNotIn("ancestor_ignore", coverage["reason_codes"])
+
+    def test_a_symlinked_ignore_must_not_reach_rg(self):
+        outside = self.write("outside", "hidden.py")
+        self.write("src/visible.py", "TARGET")
+        (self.root / "src/.ignore").symlink_to(outside)
+        for scopes in (["src"], ["."]):
+            coverage = {}
+            with patch.object(collector, "run", side_effect=AssertionError("rg would follow symlink")):
+                files = collector.list_files(self.root, [], scopes, coverage)
+            self.assertNotIn("src/visible.py", files)
+            self.assertIn("inventory_error", coverage["reason_codes"])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "requires a FIFO to detect unintended reads")
+    def test_nested_ignore_links_are_pruned_before_rg_can_open_them(self):
+        # Opening the target blocks. A bounded rg call proves pruning happens
+        # before parsing rules, rather than filtering names from the result.
+        outside = self.root / "outside"
+        os.mkfifo(outside)
+        self.write("src/public/.ignore", "*.py\n!allowed.py\n")
+        self.write("src/public/allowed.py", "TARGET")
+        self.write("src/public/hidden.py", "TARGET")
+        for directory in ("a/[nested]", ".aws", "vendor"):
+            self.write(f"src/{directory}/private.py", "TARGET")
+        original = collector.run
+        for rule in (".ignore", "src/.rgignore"):
+            marker = self.write(rule, "unrelated/\n")
+            for ignore in (".ignore", ".rgignore"):
+                with self.subTest(rule=rule, ignore=ignore):
+                    links = [self.root / "src" / name / ignore for name in ("a/[nested]", ".aws", "vendor")]
+                    for link in links:
+                        link.symlink_to(outside)
+                    coverage = {}
+                    with patch.object(collector, "run", side_effect=lambda cmd, cwd: original(cmd, cwd, timeout=2)):
+                        files = collector.list_files(self.root, [], ["src"], coverage)
+                    self.assertEqual([p for p in files if p.endswith(".py")], ["src/public/allowed.py"])
+                    self.assertIn("inventory_error", coverage["reason_codes"])
+                    for link in links:
+                        link.unlink()
+            marker.unlink()
+
+    def test_descendant_reinclusion_stays_with_rg(self):
+        self.write(".ignore", "src/inner/**\n!src/inner/allowed.py\n")
+        self.write("src/inner/allowed.py", "TARGET")
+        self.write("src/inner/hidden.py", "TARGET")
+        coverage = {}
+        files = collector.list_files(self.root, [], ["src/inner"], coverage)
+        self.assertEqual(files, ["src/inner/allowed.py"])
+        self.assertFalse(coverage["complete"])
+
+    def test_ambiguous_recursive_rule_cannot_force_wider_discovery(self):
+        self.write(".ignore", "**/private/\n")
+        self.write("src/private/order.py", "TARGET")
+        coverage = {}
+        with patch.object(collector, "run", side_effect=AssertionError("excluded directory reached rg")):
+            files = collector.list_files(self.root, [], ["src/private"], coverage)
+        self.assertEqual(files, [])
+        self.assertIn("ancestor_ignore", coverage["reason_codes"])
+
+    def test_identical_terms_share_a_single_query_within_each_search_mode(self):
+        self.write("src/a.py", "x.value")
+        with patch.object(collector, "run", wraps=collector.run) as run:
+            for fixed in (True, False):
+                hits = collector.keyword_hits(self.root, ["x.value", "x.value"], 2, [], fixed=fixed,
+                                              files=["src/a.py"])
+                self.assertEqual(len(hits["x.value"]), 1)
+        self.assertEqual(run.call_count, 2)
+        self.assertIn("-F", run.call_args_list[0].args[0])
+        self.assertNotIn("-F", run.call_args_list[1].args[0])
+
     def test_ignore_rules_never_expand_on_missing_or_failing_rg(self):
         self.write("src/.ignore", "*\n")
         self.write("src/sub/handler.py", "TARGET\n")

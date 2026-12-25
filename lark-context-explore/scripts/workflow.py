@@ -5,6 +5,7 @@ import html
 import re
 import uuid
 from datetime import datetime, timezone
+from graphlib import CycleError, TopologicalSorter
 from urllib.parse import urlsplit
 
 from check_artifacts import stamp
@@ -71,12 +72,19 @@ def response_metadata(response, argv):
     data = response.get("data")
     page = data if isinstance(data, dict) else {}
     more = page.get("has_more", response.get("has_more"))
-    token = (page.get("next_page_token") or page.get("page_token") or
-             response.get("next_page_token") or response.get("page_token"))
+    # Either envelope may echo the input as page_token. An explicit continuation
+    # takes precedence. Two distinct continuations cannot certify either branch.
+    tokens = [layer.get("next_page_token") for layer in (page, response) if layer.get("next_page_token")]
+    pending = bool(tokens) or any(
+        str(layer.get("has_more")).lower() in ("true", "1") for layer in (page, response))
+    if not tokens:
+        tokens = [layer.get("page_token") for layer in (page, response) if layer.get("page_token")]
+    token = tokens[0] if tokens and all(t == tokens[0] for t in tokens) else None
     available = page.get("items", page.get("messages", page.get("results", data)))
     if argv[1:3] == ["docs", "+fetch"]:
-        available = response_value(response, "data.document.content")
-    return {"has_more": more in (True, "true", "1") or (more is None and bool(token)),
+        content = response_value(response, "data.document.content")
+        available = content.strip() if isinstance(content, str) else None
+    return {"cursor_version": 2, "has_more": pending or (more is None and bool(tokens)),
             "next_page_token": token if isinstance(token, str) else None,
             "empty_result": not bool(available),
             "document_id": response_value(response, "data.document.document_id"),
@@ -114,25 +122,36 @@ def page_query(call):
             next(argv, None)
         elif not arg.startswith("--page-token="):
             result.append(arg)
-    return call["context_key"], result
+    return call["context_key"], tuple(result)
 
 
-def unfinished_page(call, pages):
-    summary = call.get("response_summary", {})
-    previous_token = option_value(call["argv"], "--page-token")
-    if previous_token and not any(
-            other.get("outcome") == "success" and other.get("response_summary", {}).get("has_more") and
-            other["response_summary"].get("next_page_token") == previous_token and
-            page_query(call) == page_query(other) and stamp(other["finished_at"]) <= stamp(call["started_at"])
-            for other in pages if other is not call):
+def unfinished_pages(pages):
+    # Every consumed cursor needs an earlier issuer, and every issued cursor
+    # needs a later consumer. A terminal retry cannot resolve a cursor cycle.
+    issued, consumed = {}, {}
+    graph = TopologicalSorter()
+    for call in pages:
+        if call.get("outcome") != "success":
+            return True
+        query = page_query(call)
+        incoming = option_value(call["argv"], "--page-token")
+        summary = call.get("response_summary", {})
+        if incoming:
+            consumed.setdefault((query, incoming), []).append(stamp(call["started_at"]))
+        if summary.get("has_more"):
+            token = summary.get("next_page_token")
+            if not token:
+                return True
+            issued.setdefault((query, token), []).append(stamp(call["finished_at"]))
+            graph.add((query, token), (query, incoming))
+    if issued.keys() != consumed.keys():
         return True
-    if not summary.get("has_more"):
-        return False
-    token = summary.get("next_page_token")
-    return not token or not any(
-        other.get("outcome") == "success" and option_matches(other["argv"], "--page-token", token) and
-        page_query(call) == page_query(other) and stamp(other["started_at"]) >= stamp(call["finished_at"])
-        for other in pages)
+    try:
+        graph.prepare()
+    except CycleError:
+        return True
+    return any(min(times) > min(consumed[key]) or max(times) > max(consumed[key])
+               for key, times in issued.items())
 
 
 def collection_coverage(run):
@@ -161,7 +180,7 @@ def collection_coverage(run):
             pages = [calls[i] for i in ids if i in calls]
             scoped = (run.get("coverage_scope") == "targeted" and
                       isinstance(row.get("scope_limit"), str) and row["scope_limit"].strip())
-            if not scoped and any(unfinished_page(page, pages) for page in pages):
+            if not scoped and unfinished_pages(pages):
                 gaps.append(domain)
         if status in ("partial", "blocked"):
             gaps.append(domain)
@@ -232,6 +251,16 @@ def option_value(argv, option):
     return values[0] if len(values) == 1 else None
 
 
+def request_options_match(argv, context):
+    # Duplicate or valueless continuation flags must not turn a tail page into a first page.
+    for flag in ("--page-token", "--profile"):
+        if any(arg.split("=", 1)[0] == flag for arg in argv):
+            value = option_value(argv, flag)
+            if not value or value.startswith("--") or (flag == "--profile" and value != context.get("profile")):
+                return False
+    return True
+
+
 def option_matches(argv, option, expected):
     return bool(expected) and option_value(argv, option) == expected
 
@@ -268,6 +297,42 @@ def checked_capture(root, call, stream):
     return path
 
 
+def check_app_target(response, app_id):
+    if any(response_value(response, key) not in (None, app_id) for key in ("data.app_id", "data.app.app_id")):
+        raise ValueError("receipt app_id targets another object or release")
+
+
+def restore_summary(root, call, response=None):
+    """Derive legacy metadata strictly from the matching, sealed successful call."""
+    if call.get("outcome") != "success":
+        return
+    summary = call.get("response_summary", {})
+    if all(key in summary for key in ("cursor_version", "has_more", "next_page_token", "empty_result",
+                                     "document_id", "outer_document_id")):
+        return
+    if call["stdout"]["path"] != f"calls/{call['id']}/stdout.raw" or call["exit_code"] != 0:
+        raise ValueError("cannot recover call metadata without its original successful capture")
+    if response is None:
+        response = json.loads(checked_capture(root, call, "stdout").read_bytes())
+    if response.get("ok") is not True or response.get("identity") != "user":
+        raise ValueError("invalid legacy capture")
+    recovered = response_metadata(response, call["argv"])
+    if "cursor_version" not in summary:
+        # Only migrate the exact old interpretation of this receipt. Never
+        # repair an arbitrary recorded cursor or trust it over the raw body.
+        page = response["data"] if isinstance(response.get("data"), dict) else {}
+        prior = (page.get("next_page_token") or page.get("page_token") or
+                 response.get("next_page_token") or response.get("page_token"))
+        more = page.get("has_more", response.get("has_more"))
+        legacy = {"next_page_token": prior if isinstance(prior, str) else None,
+                  "has_more": more in (True, "true", "1") or (more is None and bool(prior))}
+        if all(summary.get(k, v) == v for k, v in legacy.items()):
+            summary.update({k: recovered[k] for k in legacy})
+    for key, value in recovered.items():
+        summary.setdefault(key, value)
+    call["response_summary"] = summary
+
+
 def successful_call(root, run, item, cid, command, object_id=None):
     call = next((c for c in run["calls"] if c["id"] == cid), {})
     argv = call.get("argv", [])
@@ -280,7 +345,8 @@ def successful_call(root, run, item, cid, command, object_id=None):
         if call.get("operation_request_tag") != item["request_tag"]:
             raise ValueError("call is not bound to this operation's input version")
         if command == WRITES["publish"]:
-            require_publish_target(root, run, argv, call["context_key"])
+            app_id = require_publish_target(root, run, argv, call["context_key"])
+            check_app_target(response, app_id)
         return call, response
 
     writes = [c for c in run["calls"] if c.get("operation_request_tag") == item["request_tag"]
@@ -292,13 +358,20 @@ def successful_call(root, run, item, cid, command, object_id=None):
         raise ValueError("readback must use the bound write's execution context")
     if stamp(call["started_at"]) < stamp(write.get("finished_at") or write["started_at"]):
         raise ValueError("readback started before the bound write")
+    if not write.get("finished_at"):
+        raise ValueError("finish the original write before reconciliation")
+    try:
+        original = json.loads(checked_capture(root, write, "stdout").read_bytes())
+    except json.JSONDecodeError:
+        if write["outcome"] == "success":
+            raise
+        original = {}  # A timeout may have no body. Never discard an ID returned alongside an error.
     if command == READBACKS["publish"]:
         app_id = require_publish_target(root, run, argv, call["context_key"])
         if not option_matches(write["argv"], "--app-id", app_id):
             raise ValueError("the original publish call did not target the verified app")
         if write.get("outcome") != "success" or not object_id:
             raise ValueError("reconciliation requires the original publish release ID")
-        original = json.loads(checked_capture(root, write, "stdout").read_text())
         if (response_value(original, "data.release_id") != object_id or
                 any(response_value(original, k) not in (None, app_id) for k in ("data.app_id", "data.app.app_id"))):
             raise ValueError("release ID or application does not match the original publish receipt")
@@ -309,11 +382,13 @@ def successful_call(root, run, item, cid, command, object_id=None):
             current_readback(run, "publish", call, (app_id, object_id))
     elif command == READBACKS["document"]:
         target = document_target(argv)
-        matches = target == object_id and all(response_value(response, key) in (None, object_id)
-                                              for key in ("data.document_id", "data.document.document_id"))
+        matches = target == object_id and all(
+            response_value(envelope, key) in (None, object_id)
+            for envelope in (original, response) for key in ("data.document_id", "data.document.document_id"))
     else:
-        matches = option_matches(argv, "--app-id", object_id) and all(
-            response_value(response, key) in (None, object_id) for key in ("data.app_id", "data.app.app_id"))
+        check_app_target(original, object_id)
+        check_app_target(response, object_id)
+        matches = option_matches(argv, "--app-id", object_id)
     if not object_id or not matches:
         raise ValueError("readback call targets another object or release")
     return call, response
@@ -420,9 +495,15 @@ def check_receipt(kind, command, status, receipt, response):
         raise ValueError("IDs/URLs must come from this call's raw receipt")
     if kind in ("app", "document") and not receipt.get("id"):
         raise ValueError("created object ID required")
-    if command == WRITES["app"] and response_value(response, "data.app.app_id") != receipt["id"]:
-        raise ValueError("app ID must match data.app.app_id")
+    if kind == "app":
+        check_app_target(response, receipt["id"])
+        if command == WRITES["app"] and response_value(response, "data.app.app_id") != receipt["id"]:
+            raise ValueError("app ID must match data.app.app_id")
     if kind == "document":
+        for key, field in (("document_id", "id"), ("url", "url")):
+            if not any(response_value(response, prefix + key) == receipt.get(field)
+                       for prefix in ("data.", "data.document.")):
+                raise ValueError(f"document {key} must come from the corresponding receipt field")
         for prefix in ("data.", "data.document."):
             if response_value(response, prefix + "document_id") not in (None, receipt["id"]):
                 raise ValueError("document ID must match the returned document_id")
@@ -434,6 +515,11 @@ def check_receipt(kind, command, status, receipt, response):
         return
     if kind in ("publish", "document") and not receipt.get("url"):
         raise ValueError("successful delivery URL required")
+    if kind == "publish":
+        if response_value(response, "data.applied") is False or response_value(response, "data.status") not in (None, "finished"):
+            raise ValueError("publish success requires finished status when reported")
+        if receipt.get("release_id") and response_value(response, "data.release_id") != receipt["release_id"]:
+            raise ValueError("publish release_id must match the returned release_id")
     if command == READBACKS["publish"]:
         if response_value(response, "data.status") != "finished" or response_value(response, "data.online_url") != receipt["url"]:
             raise ValueError("release needs finished status and matching online URL")
@@ -460,6 +546,8 @@ def negative_receipt(root, run, kind, item):
         response = json.loads(raw.read_bytes())
     except ValueError:
         return False
+    if kind == "publish":
+        check_app_target(response, option_value(call["argv"], "--app-id"))
     return (not call.get("context_failure") and isinstance(response, dict) and response.get("ok") is False and
             response.get("identity") == "user" and response_value(response, "data.applied") is False and
             response_value(response, "data.status") == "rejected" and
@@ -496,8 +584,8 @@ def operation(root, run, data):
             if digest(path) != artifact["sha256"]:
                 raise ValueError("artifact changed; register current file first")
             bindings[aid] = artifact["sha256"]
-        if attempts and bindings != attempts[-1].get("input_artifacts"):
-            raise ValueError("retry requires the same bound input artifacts")
+        if attempts and (bindings != attempts[-1].get("input_artifacts") or ids[0] != attempts[-1].get("content_artifact")):
+            raise ValueError("retry requires the same bound input artifacts and primary file")
         if kind == "publish":
             verified_app_id(root, run)
         item = {"status": "inflight", "request_tag": uuid.uuid4().hex, "started_at": timestamp(),
@@ -505,7 +593,10 @@ def operation(root, run, data):
                 "receipt": {}, "confirmed_not_applied": False}
         if kind == "document":
             document = local_path(root, run["artifacts"][ids[0]]["path"])
-            item["checks"] = document_checks(document.read_text(), data.get("checks"))
+            bound = attempts[-1].get("checks") if attempts else None
+            item["checks"] = document_checks(document.read_text(), data.get("checks", bound))
+            if attempts and item["checks"] != bound:
+                raise ValueError("retry cannot change the original document checks")
         attempts.append(item)
     elif action == "result":
         if not attempts or attempts[-1]["status"] not in ("inflight", "unknown", "submitted"):

@@ -38,9 +38,21 @@ python3 <技能目录>/scripts/run_state.py status <任务目录>
 
 无法事先暂停的异常中断，保留原时间并标明不确定/可能多计，不能事后伪造精确暂停段。collection 用尽转入预留交付阶段；total 用尽只保存状态、汇报缺口，不继续扩展或默默增额。已发出的慢请求可能导致超时，保留真实值并说明；工具只能阻止下一次预留，不能中断外部 CLI 或模型分析。
 
+## 中断恢复
+
+`status` 只预览，不修改文件，也不授权后续动作。先核实上一进程是否确已结束。只有已停止的只读请求、实际退出码缺失、两个 .capture 为空且没有 .raw 时，才使用以下命令。
+
+```bash
+python3 -B <技能目录>/scripts/run_state.py close-read <任务目录> --call-id CALL_ID --reason "已核实旧进程停止，未留下回执"
+```
+
+该调用保留在预算内并记作 interrupted，不生成结果、不支持事实，不得用于写操作。继续同域前先按原权限和剩余预算做单次只读探测。有真实响应时按原调用封存。状态未知的写操作按 [交付对账](delivery.md) 处理。
+
+早期 v2 记录缺少分页或对象摘要时，检查器按原始回执路径、摘要、身份和退出码恢复缺失字段。旧记录如采用旧版游标顺序，只在原回执能精确复现旧摘要时按新顺序校正。其他已保存的冲突不能覆盖。事务恢复时只接受同一任务且保留现有调用和交付的快照。出现事务冲突时保留原文件，先核清任务来源和未完成写入。v1 继续只读。
+
 ## 每次调用：预留 → 原生执行 → 封存
 
-先准备 request.json，完整 argv 含所有查询参数、分页和 --as user；不写 token/cookie/密钥。execution_context 如实描述 runner、sandbox、identity，存在多账号/profile 时加非敏感区分字段。改变任一字段即新环境。
+先准备 request.json，完整 argv 含所有查询参数、分页和 --as user；不写 token/cookie/密钥。execution_context 如实描述 runner、sandbox、identity，存在多账号/profile 时加非敏感区分字段。改变任一字段即新环境。命令显式传入 --profile 时，其值必须和 execution_context.profile 一致。续页只传一个非空 --page-token。明确的 next_page_token 优先于可能回显当前页的 page_token。两个续页指针不同、游标原地重复或多页成环时，保留缺口，核对原回执后再判断能否继续。
 
 ```json
 {"phase":"collection","argv":["lark-cli","docs","+fetch","--doc","实际TOKEN","--scope","outline","--as","user"],"execution_context":{"runner":"exec_command/native-shell","sandbox":"use_default","identity":"user"},"question_ids":["q1"]}

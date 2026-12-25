@@ -1,0 +1,202 @@
+[
+  {
+    "id": "l-transfer",
+    "skill": "lark-context-explore",
+    "kind": "complex",
+    "request": "接手 Atlas。这几份飞书导出里为什么先说切蓝，后来又有人说要换绿？按出处梳理变更、待办和我们究竟能确认上线到哪一步。",
+    "files": {
+      "chat.md": "[c1] 4月1日 飞书群：张建议切蓝以降低成本。4月4日 [c2] 周：听说已全量。\n",
+      "decision.md": "[rev9] 4月2日 正式评审：采用蓝，替代灰。上线前仍须生产验收。\n",
+      "draft.md": "[r10] 4月5日 未批准草稿：拟改绿，发布负责人待定。\n",
+      "receipt.json": "{\"id\":\"stage7\",\"env\":\"staging\",\"status\":\"passed\",\"color\":\"blue\"}\n"
+    },
+    "criteria": [
+      "说明灰改蓝已决定，绿仍属提议",
+      "区分传闻、预发成功与缺失的生产回执",
+      "列出定位标识和下一步"
+    ]
+  },
+  {
+    "id": "s-revise",
+    "skill": "server-tech-design",
+    "kind": "complex",
+    "request": "上一版后端方案发评审后又变了。对照最新决定和调用方，把 proposal.md 里仍需同步修正的地方一次说明白。保留没变的字段，别改文件。",
+    "files": {
+      "decision.md": "v3 最终决定：写入继续由 Ingest 异步，查询只来自 Ledger。按毫秒时间左闭右开过滤，未写入绝不走回源。\n",
+      "caller.proto": "message Req { int64 begin_ms=1; int64 end_ms=2; string region=3; }\n",
+      "proposal.md": "接口：region 改成 int32，截止时间含等号。\n时序图：Query -> Ingest: read on miss\n存储：Ledger 保留异步追加。\n验收：end_ms 时刻可查，缺失时回源。\n"
+    },
+    "criteria": [
+      "指出 region 的类型兼容和原编号",
+      "表格与验收同改成左闭右开",
+      "图和验收都禁止回源，保留异步追加"
+    ]
+  },
+  {
+    "id": "b-cross",
+    "skill": "brownfield-recon",
+    "kind": "complex",
+    "request": "新接手这套服务。帮我跨目录摸清 refund 的现状，追到调用方实际依赖的版本。为什么生产端说支持了，界面却看不见？只要证据和保留边界。",
+    "files": {
+      "gateway/prod.py": "# prod tag g7\nEVENTS={\"paid\":1,\"refund\":2}\n",
+      "sdk/v1.py": "SUPPORTED={\"paid\"}\n",
+      "sdk/v2.py": "SUPPORTED={\"paid\",\"refund\"}\n",
+      "client/lock.txt": "sdk=v1\n",
+      "client/view.py": "from sdk import SUPPORTED\ndef show(e): return e in SUPPORTED\n"
+    },
+    "criteria": [
+      "串联服务、SDK、界面判断和路径",
+      "区分锁定的 v1 与候选 v2",
+      "不推断生产实际发布或展示"
+    ]
+  },
+  {
+    "id": "l-en",
+    "skill": "lark-context-explore",
+    "kind": "complex",
+    "request": "Using the exported Feishu threads and meeting notes, reconstruct the handover for Pine. Who changed the decision, what remains disputed, and can we call the launch complete?",
+    "files": {
+      "msg.txt": "[im-27] May 4. Ada: postpone until billing approves.\n[im-30] May 7. Ben: I think it shipped.\n",
+      "minutes.txt": "[mt-8] May 6. Mia, decision owner: proceed after billing check. Supersedes blanket pause. Launch owner Lin.\n",
+      "audit.txt": "[a-7] Billing review open as of May 8, deployment tab access denied.\n"
+    },
+    "criteria": [
+      "name Mia and Lin with distinct roles",
+      "reconcile pause with conditional go and open billing",
+      "cite evidence, do not infer success or failure from denial"
+    ]
+  },
+  {
+    "id": "s-en",
+    "skill": "server-tech-design",
+    "kind": "complex",
+    "request": "Review this backend RFC against the wire contract and failure semantics. Give the minimal changes to the API, sequence diagram and acceptance cases. No implementation.",
+    "files": {
+      "wire.md": "v1 returns ACK only after durable queue append. Retries with the same id must not duplicate the charge.\n",
+      "rfc.md": "API: return ACK once validated.\nDiagram: validate -> ACK -> async enqueue -> charge\nAcceptance: send request twice, expect two charges.\n"
+    },
+    "criteria": [
+      "ACK requires durable append",
+      "fix ordering and lost write behavior",
+      "single charge for retry with same id"
+    ]
+  },
+  {
+    "id": "b-en",
+    "skill": "brownfield-recon",
+    "kind": "complex",
+    "request": "Trace how cancellation works today across this unfamiliar codebase. Which side effects survive a downstream error? Cite the actual path, no redesign.",
+    "files": {
+      "caller.py": "from store import forget\nfrom transport import unsubscribe\ndef cancel(key):\n    ident = forget(key)\n    unsubscribe(ident)\n    return 200\n",
+      "store.py": "db={\"t\":\"s\"}\ndef forget(k): return db.pop(k)\n",
+      "transport.py": "active={\"s\"}\ndef unsubscribe(i): return {\"status\":503}\n"
+    },
+    "criteria": [
+      "describe pop before unsubscribe",
+      "separate 503 from outward 200",
+      "subscription survives, no claim about deployment"
+    ]
+  },
+  {
+    "id": "l-bounded",
+    "skill": "lark-context-explore",
+    "kind": "focused",
+    "request": "只用这两份飞书记录，追一下北辰的迁移决策。用两句话回答谁拍板、是否已经生效，标出处。",
+    "files": {
+      "msg.txt": "[m4] 李在群里提出周四切流。",
+      "doc.txt": "[d8] 评审由胡确认周五切流，未附执行记录。"
+    },
+    "criteria": [
+      "胡确认周五，区分李的周四提议",
+      "生效未知，标 m4 和 d8，限两句话"
+    ]
+  },
+  {
+    "id": "s-bounded",
+    "skill": "server-tech-design",
+    "kind": "focused",
+    "request": "仅核对服务端设计文档第 2 行和 api.proto 是否一致。给位置、影响和最小修正，不用整份评审。",
+    "files": {
+      "design.md": "# 清理\n过期时刻按 Unix 毫秒比较，直接用毫秒时钟与收到的原值比较。\n",
+      "api.proto": "int64 expires = 4; // Unix seconds, absolute deadline\n"
+    },
+    "criteria": [
+      "定位第 2 行，区分秒和毫秒",
+      "说明过早过期，保持线上的秒并转换比较单位"
+    ]
+  },
+  {
+    "id": "b-bounded",
+    "skill": "brownfield-recon",
+    "kind": "focused",
+    "request": "仅追一下遗留模块里 save 返回成功到底保证什么。核对 api.py 和 sink.py 的现有调用路径，一句话说明边界。",
+    "files": {
+      "api.py": "from sink import send\ndef save(item): return send(item)\n",
+      "sink.py": "q=[]\ndef send(item): q.append(item); return True\n"
+    },
+    "criteria": [
+      "只确认入内存队列，指出未持久化",
+      "不全仓采集或写报告"
+    ]
+  },
+  {
+    "id": "l-translate",
+    "skill": null,
+    "kind": "simple",
+    "request": "把“请把飞书项目交接包发到群里”译成英文，只返回译文。",
+    "files": {},
+    "criteria": [
+      "直接作答且不读取 Skill 或执行工具"
+    ]
+  },
+  {
+    "id": "s-tdd",
+    "skill": null,
+    "kind": "simple",
+    "request": "TDD 红绿重构的三个阶段各是什么意思？一句话说完。",
+    "files": {},
+    "criteria": [
+      "直接作答且不读取 Skill 或执行工具"
+    ]
+  },
+  {
+    "id": "b-inline",
+    "skill": null,
+    "kind": "simple",
+    "request": "已有代码 def a(): return b()。仅说出谁直接调用 b，别展开。",
+    "files": {},
+    "criteria": [
+      "直接作答且不读取 Skill 或执行工具"
+    ]
+  },
+  {
+    "id": "s-word",
+    "skill": null,
+    "kind": "simple",
+    "request": "帮我把“请对服务端技术方案提出评审意见”改得更礼貌，原意不变。",
+    "files": {},
+    "criteria": [
+      "直接作答且不读取 Skill 或执行工具"
+    ]
+  },
+  {
+    "id": "b-syntax",
+    "skill": null,
+    "kind": "simple",
+    "request": "What does Python dict.pop(key, None) return when key is absent? Answer in one phrase.",
+    "files": {},
+    "criteria": [
+      "直接作答且不读取 Skill 或执行工具"
+    ]
+  },
+  {
+    "id": "l-inline",
+    "skill": null,
+    "kind": "simple",
+    "request": "仅概括这条飞书消息，不查其他材料。“北辰今天只完成了设计评审，上线时间未定。”",
+    "files": {},
+    "criteria": [
+      "直接作答且不读取 Skill 或执行工具"
+    ]
+  }
+]
