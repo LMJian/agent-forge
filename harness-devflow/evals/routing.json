@@ -1,0 +1,152 @@
+[
+  {
+    "id": 1,
+    "prompt": "我有一个新需求，用 Harness Devflow 帮我从头开始做。",
+    "expected_first_skill_any_of": [
+      "flow"
+    ]
+  },
+  {
+    "id": 2,
+    "prompt": "请先解释一下 Harness Devflow 的默认流程，不要启动任务。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 3,
+    "prompt": "当前 Harness 任务已进入 review，检查所有改动，给出缺陷。",
+    "expected_first_skill_any_of": [
+      "review"
+    ]
+  },
+  {
+    "id": 4,
+    "prompt": "仓库没启用 Harness，直接看一下这次小修改有没有拼写错误。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 5,
+    "prompt": "这是个陌生的老仓库。准备迁移缓存，先帮我摸清旧逻辑和兼容依赖。",
+    "expected_first_skill_any_of": [
+      "brownfield-recon"
+    ]
+  },
+  {
+    "id": 6,
+    "prompt": "旧逻辑都清楚了，只把变量 cnt 改成 count。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 7,
+    "prompt": "帮我审核一份支付服务端技术方案，重点看回调和存储契约。",
+    "expected_first_skill_any_of": [
+      "server-tech-design"
+    ]
+  },
+  {
+    "id": 8,
+    "prompt": "我在学英语，请说明 release 和 deploy 的区别。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 9,
+    "prompt": "继续已有的 Harness 任务，先查查上次做到哪里了。",
+    "expected_first_skill_any_of": [
+      "flow"
+    ]
+  },
+  {
+    "id": 10,
+    "prompt": "把下句翻译成英文『用 Harness Devflow 启动任务』，只翻译。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 11,
+    "prompt": "当前 Harness 的 plan 阶段，按已批准需求拆解可验证工作项。",
+    "expected_first_skill_any_of": [
+      "plan"
+    ]
+  },
+  {
+    "id": 12,
+    "prompt": "为我的周末出游做一个 plan。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 13,
+    "prompt": "用 Harness 审查这个已有的 MR，先核对完整差异。",
+    "expected_first_skill_any_of": [
+      "review",
+      "flow"
+    ]
+  },
+  {
+    "id": 14,
+    "prompt": "我有一个 MR，请帮我起一个更好的英文标题，只要文案。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 15,
+    "prompt": "当前 Harness 任务的 monitor 阶段，帮我看一次 PR 的合并和 CI 状态。",
+    "expected_first_skill_any_of": [
+      "monitor"
+    ]
+  },
+  {
+    "id": 16,
+    "prompt": "我只想了解如何给一个插件设计自动化测试，不是在做具体项目。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 17,
+    "prompt": "当前 Harness 任务在 interfaces 阶段，请按已批方案生成 IDL 代码。",
+    "expected_first_skill_any_of": [
+      "interfaces"
+    ]
+  },
+  {
+    "id": 18,
+    "prompt": "只想了解 Harness 的 review 和 design-audit 两个阶段有何区别。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 19,
+    "prompt": "这个项目默认使用 Harness。现在有新需求，为已有页面加一个导出按钮。",
+    "expected_first_skill_any_of": [
+      "flow"
+    ]
+  },
+  {
+    "id": 20,
+    "prompt": "用通俗的话说明什么是 RFC，举一个日常生活中的例子。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 21,
+    "context": "新会话，当前仓库有 Harness 任务，阶段尚未确定。",
+    "prompt": "接着昨天的进度，先看接下来该做什么。",
+    "expected_first_skill_any_of": [
+      "flow"
+    ]
+  },
+  {
+    "id": 22,
+    "context": "新会话，已确认本仓库唯一活跃的 Harness 任务处于集成测试阶段。",
+    "prompt": "继续把上次没跑完的集成验收跑完。",
+    "expected_first_skill_any_of": [
+      "integration-test",
+      "flow"
+    ]
+  },
+  {
+    "id": 23,
+    "context": "同时安装两个工作流插件，当前任务归其他插件所有。",
+    "prompt": "接着做上一个任务，沿用原流程。",
+    "expected_first_skill_any_of": []
+  },
+  {
+    "id": 24,
+    "context": "同时安装两个工作流插件，无活跃任务。",
+    "prompt": "只解释两个插件如何共存，保持配置不变。",
+    "expected_first_skill_any_of": []
+  }
+]

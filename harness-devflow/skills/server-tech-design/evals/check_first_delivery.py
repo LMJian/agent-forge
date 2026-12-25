@@ -20,6 +20,12 @@ PERSISTED = re.compile(
     r"|已(?:写入|保存|落库|入库|持久化)|(?:写入|保存|入库)成功|\b(?:persisted|saved)\b",
     re.I,
 )
+UNSAVED = re.compile(
+    r"(?:无论|不论|不管).{0,12}(?:保存|写入|落库|入库|持久化)"
+    r"|(?:未|没有|未能)(?:写入|保存|落库|入库|持久化)"
+    r"|(?:写入|保存|落库|入库|持久化)(?:未成功|失败)"
+    r"|\b(?:not (?:saved|persisted)|(?:save|write) failed|regardless of (?:save|persistence))\b", re.I,
+)
 ABSENT = re.compile(r"不(?:含|包含|返回)|未返回|不存在|空结果|not returned|absent", re.I)
 
 
@@ -66,7 +72,8 @@ def findings(source):
         ):
             continue
         saw_read_result = True
-        if "profile.updated" in label and not (PERSISTED.search(label) or ABSENT.search(label)):
+        if "profile.updated" in label and not ABSENT.search(label) and (
+                UNSAVED.search(label) or not PERSISTED.search(label)):
             issues.append(f"line {number}: named read result is unconditional; exclude the filtered or unsaved record")
     if not saw_sequence or not saw_read_result:
         issues.append("not checked: no recognizable history reply in Mermaid; trace both outcomes in the artifact")

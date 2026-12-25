@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
@@ -39,5 +39,11 @@ test('DeepSeek Harness registers every shipped skill and its entry point', () =>
   const entry = registered.get('harness-devflow')
   assert.deepEqual(entry.resourceBase, { kind: 'directory', path: root })
   assert.deepEqual(entry.invocation, { modelInvocable: true, userInvocable: true })
+  for (const skill of registered.values()) {
+    const depth = skill === entry ? '.' : '../..'
+    const directory = join(skill.resourceBase.path, depth)
+    assert(existsSync(join(directory, 'scripts/harness.py')), skill.name)
+    assert(existsSync(join(directory, 'references/dsh-host.md')), skill.name)
+  }
   assert(entry.content.includes('scripts/harness.py'))
 })

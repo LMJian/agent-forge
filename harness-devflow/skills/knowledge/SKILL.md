@@ -9,7 +9,7 @@ Read [the runtime contract](../flow/references/runtime.md). Run `next` for the s
 
 Review the actual implementation, accepted review feedback, failure causes, verification results and user corrections. Distill only reusable facts with code/artifact evidence and applicability limits. Keep speculative lessons distinct from verified behavior.
 
-Reuse the intake/recon baseline, selected design and review artifacts, and actual verification receipts. Cite the source artifact and relevant code revision for each retained discovery; distinguish pre-change facts from the implemented outcome. Check existing local notes with `knowledge-search` when overlap is likely, then retain only new or corrected reusable knowledge. Link the supporting baseline/scenarios instead of resummarizing the whole requirement, design or test suite. If nothing new remains, use `no_changes`.
+On resume verify original sources and revisions before reusing notes. Reuse the intake/recon baseline, selected design and review artifacts, and actual verification receipts. Cite the source artifact and relevant code revision for each retained discovery; distinguish pre-change facts from the implemented outcome. Check existing local notes with `knowledge-search` when overlap is likely, then retain only new or corrected reusable knowledge. Link the supporting baseline/scenarios instead of resummarizing the whole requirement, design or test suite. If nothing new remains, use `no_changes`.
 
 Write Markdown notes in the run's artifact directory. Use `details.outcome = draft` for reusable notes or `no_changes` with a rationale when nothing warrants retention. `no_changes` uses `submit --result ...` immediately and creates no knowledge snapshot, even if review is configured.
 

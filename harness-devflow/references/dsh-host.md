@@ -13,8 +13,8 @@ Python 3.10+ and Git in the target checkout.
   plus the bundled `brownfield-recon` and `server-tech-design`) and one entry skill,
   `harness-devflow`. Load the entry skill first when the user names the plugin; otherwise load
   `flow` for a new or resumed task.
-- Each skill's base directory is `<plugin-root>/skills/<name>`, so the plugin root is two levels
-  up. Run `python3 <plugin-root>/scripts/harness.py --repo <target-checkout> <command>`; do not
+- The `harness-devflow` entry uses the plugin root itself as its resource base. For a file-backed
+  skill under `<plugin-root>/skills/<name>`, go up two levels. Run `python3 <plugin-root>/scripts/harness.py --repo <target-checkout> <command>`; do not
   copy the runtime into the target repository.
 - `profile=codex` in the runtime and in the skill text names the Harness workflow profile. It is
   not a requirement to run Codex.

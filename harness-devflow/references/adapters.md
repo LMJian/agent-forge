@@ -43,6 +43,10 @@ base branch are replaced with verified values. `origin` is an example; select th
 remote. GitHub CLI is optional and must already be installed/authenticated if selected.
 The GitHub adapter reconciles an existing open request on the same head/base, checks its
 head SHA, creates a request using explicit title/body files, or observes the recorded PR.
+The receipt pins the repository, source branch, target branch and reviewed commit. Monitor
+rechecks all four plus the PR URL and number. For an older receipt missing those pins,
+inspect the existing PR and refresh the PR stage against the authorized target before
+monitoring. Do not create a second request or accept a retargeted merge.
 It never merges or posts comments. Closed-unmerged requests stay non-complete.
 
 GitHub flags/fields were checked against the primary CLI manuals:
@@ -64,6 +68,28 @@ The request contains:
 - `repository`, `branch`, reviewed `head`, `base_ref`, `base_sha`;
 - `artifact_directory`, `idempotency_key`;
 - `prior_results`: successful adapter responses, useful for locating an already-created PR.
+- For deploy, `release` carries the approved `head`, `approval_digest` and `deployment`.
+  Approval requires `details.deployment` with nonempty `target`, `environment` and
+  `version` strings. Verify the authorized scope against the configured destination
+  before writing. Return the same three fields in `deployment` from the actual
+  service response. A missing or mismatched observation requires reconciliation.
+  Reopen release for older packets or approvals missing this binding. Inspect any
+  prior deployment before retrying. The approval stores the actor and decision,
+  while the execution receipt stores its own authorization, scope and approval digest.
+
+For example, after a user explicitly authorizes deploying billing v1 to staging, use
+
+```sh
+run-adapter deploy --authorization 'Deploy billing v1 to staging' \
+  --deployment-scope '{"target":"billing","environment":"staging","version":"v1"}'
+```
+
+Supply the original execution decision and derive the three fields independently from
+that decision and its context. A direct confirmation may refer to the scope just shown.
+The host verifies that the decision covers this exact execution. The runtime requires
+the fields to match the approved release before launching the adapter. It cannot infer
+all scope constraints from prose. Never substitute the approved scope for a missing,
+pending or conflicting execution decision.
 
 Relative command paths and arguments resolve from the consumer working directory. Placeholder
 substitution is limited to documented tokens in argv. Do not interpolate a shell string.
@@ -80,8 +106,15 @@ Diagnostics belong on stderr; adapter stdout is limited to one JSON response of 
 }
 ```
 
-`status` is `pass`, `pending` or `fail`. Only a successful command exit plus `pass` can
-complete a stage. Additional required result fields:
+Use `pass` for observed success, `pending` for a known pending operation, `fail`
+for a known failure and `unknown` when a write may have occurred but its result
+cannot be confirmed. External writes with malformed or missing receipts also need
+reconciliation. Inspect the destination before `reconcile-run` and never repeat a
+write just to obtain evidence. Only the latest attempt in the same stage epoch
+can complete that stage. Both automatic and explicit selection require a successful
+command exit and `pass`.
+
+Additional required result fields appear below.
 
 | Adapter | Successful result |
 | --- | --- |
@@ -89,7 +122,7 @@ complete a stage. Additional required result fields:
 | push | Summary of actual push; recommended remote and head fields |
 | pr | Nonempty `external_id` and `url` |
 | monitor | `state: open | merged | closed`; only `merged` allows stage completion |
-| deploy | Nonempty `deployment_id`; return pass after actual completion/health verification |
+| deploy | Nonempty `deployment_id` and observed `deployment` matching the approved target, environment and version after actual completion and health verification |
 
 The core checks the response contract, not the external service itself. A custom adapter must
 implement honest observation, version pinning, timeout handling and reconciliation. Returning

@@ -10,8 +10,10 @@ import (
 	"go/printer"
 	"go/token"
 	"os"
+	pathpkg "path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -58,6 +60,63 @@ func receiverType(expr ast.Expr) (name string, pointer bool) {
 	}
 }
 
+func unwrap(expr ast.Expr) ast.Expr {
+	for {
+		p, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			return expr
+		}
+		expr = p.X
+	}
+}
+
+// Identify unambiguous local operations without type-checking the module.
+// Unknown receivers (including application types with familiar method names)
+// still go through the conservative route and persistence checks.
+func localMethod(expr ast.Expr, method string, imports map[string]string) bool {
+	var typ ast.Expr
+	switch x := unwrap(expr).(type) {
+	case *ast.Ident:
+		if x.Obj == nil || x.Obj.Kind != ast.Var {
+			return false
+		}
+		switch decl := x.Obj.Decl.(type) {
+		case *ast.Field:
+			typ = decl.Type
+		case *ast.ValueSpec:
+			typ = decl.Type
+		}
+	case *ast.CallExpr:
+		if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "new" && id.Obj == nil && len(x.Args) == 1 {
+			typ = x.Args[0]
+		}
+	}
+	if typ == nil {
+		return false
+	}
+	typ = unwrap(typ)
+	if ptr, ok := typ.(*ast.StarExpr); ok {
+		typ = unwrap(ptr.X)
+	}
+	t, ok := typ.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := t.X.(*ast.Ident)
+	if !ok || pkg.Obj != nil {
+		return false
+	}
+	switch imports[pkg.Name] + "." + t.Sel.Name {
+	case "net/http.Header", "net/url.Values":
+		return method == "Get" || method == "Set" || method == "Del"
+	case "sync.Map":
+		return method == "Delete" || method == "CompareAndSwap"
+	case "math/big.Int", "math/big.Rat", "math/big.Float":
+		return method == "Set"
+	}
+	return false
+}
+
 func main() {
 	var in input
 	if err := json.NewDecoder(os.Stdin).Decode(&in); err != nil {
@@ -70,6 +129,18 @@ func main() {
 		if err != nil {
 			out[path] = result{Error: "Go syntax could not be parsed"}
 			continue
+		}
+		imports := map[string]string{}
+		for _, spec := range file.Imports {
+			pkg, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				continue
+			}
+			alias := pathpkg.Base(pkg)
+			if spec.Name != nil {
+				alias = spec.Name.Name
+			}
+			imports[alias] = pkg
 		}
 		var entries []entry
 		var functions []reviewFunction
@@ -175,6 +246,9 @@ func main() {
 						return true
 					}
 					method := selector.Sel.Name
+					if localMethod(selector.X, method, imports) {
+						return true
+					}
 					receiver := strings.ToLower(printNode(selector.X))
 					if strings.Contains(receiver, "rpc") || strings.Contains(receiver, "client") ||
 						strings.Contains(receiver, "remote") || strings.Contains(receiver, "proxy") ||

@@ -1,6 +1,6 @@
 # Codex workflow contract
 
-The supported host is Codex. Keep the user's configured model. Do not spend task context
+This contract describes the Codex profile. On DeepSeek Harness also use [the host mapping](dsh-host.md). Keep the user's configured model. Do not spend task context
 selecting vendor adapters or weakening verification for smaller models. Legacy state/profile
 parsing remains so existing projects can finish; it is not a promise of other-host support.
 Codex owns the agent loop, chat context/resume, tools and security policy. Harness owns the
@@ -90,9 +90,12 @@ not an agent-executed test; preserve that distinction without repeating already 
 
 Classify each scenario once:
 
-- `executor=command`: bind `check` to an actual final review command. Implement assertions of the
-  observable outcome, not assertions that a source file contains a string. `verify` records its
-  real receipt automatically. Do not bind build-only checks to end-user outcome claims.
+- For `executor=command`, bind `check` to a configured review command. Assert the observable
+  outcome directly. A build or source string cannot establish an end-user outcome.
+  When only a pushed preview can demonstrate the outcome, select a remote target, enable
+  integration with `integration_position: after_push` and bind an integration-only check
+  without `reuse`. A check listed for both stages remains due at review. `verify` records
+  the command result and its receipt automatically.
 - `executor=agent`: Codex performs the authorized API/UI workflow and inspects the artifact.
   Follow the user's GUI consent rules before GUI inspection or automation. Record actual evidence
   with `record-case`; command availability never authorizes clicks or photo access.
@@ -142,8 +145,15 @@ For observed manual/agent results, write a body and run `record-case --result FI
 Statuses: `passed`, `failed`, `blocked`, `waived`. Human passes and all waivers need actual user
 attestation. Command passes need their matching current `check` ID. Results are bound to intake
 epoch, code/config and hashed artifacts. Code changes make executed cases stale; waivers persist
-for the unchanged scope. Pending/failed/blocked/stale cases block final review. No test-count goal.
-`waived` remains separate from `passed`, including in a completed task.
+for the unchanged scope. `waived` remains separate from `passed`, including in a completed task.
+
+`test-progress` reports each case's `required_by` stage. Review still requires every configured
+review check and every case due at review. Only the pushed preview cases may remain open
+through push. Integration requires the full ledger and current checks. Reopening integration
+requires fresh preview receipts, even for the same commit. A pending, failed, blocked or stale
+case prevents closure at its required stage. Reopen intake for an authorized scope change
+before leaving the accepted profile or removing failed integration. A configuration sync that
+changes a scenario's stage assignment or proof boundary reopens intake automatically.
 
 For deterministic *local* commands only, opt in under `checks.NAME.reuse`:
 

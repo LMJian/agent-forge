@@ -48,7 +48,8 @@ class ProfileTests(RepoCase):
             "push": {"summary": "Local push simulation"},
             "pr": {"summary": "Local PR simulation", "external_id": "42", "url": "https://example.test/pr/42"},
             "monitor": {"summary": "Local merge simulation", "state": "merged"},
-            "deploy": {"summary": "Local deployment simulation", "deployment_id": "fixture-deploy"},
+            "deploy": {"summary": "Local deployment simulation", "deployment_id": "fixture-deploy",
+                       "deployment": {"target": "fixture", "environment": "local", "version": "v1"}},
         }
         for stage, result in responses.items():
             response = {"schema_version": 1, "status": "pass", **result}
@@ -65,6 +66,52 @@ class ProfileTests(RepoCase):
         receipt = runner.run(self.flow, "adapter", stage, authorization="Execute the explicit local test fixture")
         self.assertEqual(receipt["status"], "passed", receipt)
         return self.flow.complete(stage, str(self.report(stage, adapter_run=receipt["id"])))
+
+    def test_retrying_a_manual_failure_cannot_erase_it_by_skip_or_disable(self):
+        self.flow.configure_flow({"stages": {"integration": True}}, "Verify the real integration")
+        self.light_review()
+        self.flow.enter("integration")
+        self.flow.fail("integration", "Observed wrong result")
+        self.flow.enter("integration")
+        with self.assertRaisesRegex(HarnessError, "failed"):
+            self.flow.skip("integration", "Retry started")
+        self.flow.reopen("integration", "Recheck integration")
+        with self.assertRaisesRegex(HarnessError, "failed"):
+            self.flow.skip("integration", "Retry opened")
+        with self.assertRaisesRegex(HarnessError, "reopen intake"):
+            self.flow.configure_flow({"stages": {"integration": False}}, "Disable after failure")
+        self.assertEqual(self.flow.status()["current_stage"], "integration")
+        self.flow.reopen("intake", "Authorized scope change removes integration")
+        updated = self.flow.configure_flow({"stages": {"integration": False}}, "New scope")
+        self.assertEqual(updated["current_stage"], "intake")
+        self.assertEqual(updated["stages"]["integration"], "skipped")
+
+    def test_monitor_handle_survives_resume_and_cannot_be_overwritten_accidentally(self):
+        from harness.cli import execute, parser
+        from harness import guidance
+
+        self.adapters()
+        self.flow.configure_flow({"target": "merged"}, "Observe a simulated PR")
+        self.light_review()
+        self.finish_adapter("push")
+        self.finish_adapter("pr")
+
+        def record(handle, *extra):
+            return execute(parser().parse_args(["--repo", str(self.root), "--task", self.flow.task,
+                           "record-monitor", "--provider", "fixture", "--handle", handle, *extra]))
+
+        first = record("one")
+        self.assertEqual(first["monitor"], {"provider": "fixture", "handle": "one"})
+        self.assertEqual(record("one")["revision"], first["revision"])
+        self.assertEqual(guidance.advance(self.flow)["monitor"], first["monitor"])
+        with self.assertRaises(HarnessError):
+            record("two")
+        with self.assertRaises(HarnessError):
+            record("two", "--replace-handle", "stale")
+        record("two", "--replace-handle", "one")
+        self.flow.abort("Stop test task only")
+        self.assertEqual(guidance.inspect(self.flow)["monitor"]["handle"], "two")
+        self.assertEqual(guidance.advance(self.flow)["monitor"]["handle"], "two")
 
     def test_light_flow_finishes_locally_without_worktrees_or_human_gates(self):
         result = self.light_review()
@@ -126,13 +173,104 @@ class ProfileTests(RepoCase):
             self.flow.complete("release", str(self.report("release", details=detail)), request_approval=True)
         review_receipt = self.flow.report_for(self.flow.load(), "review")["checks"][0]
         detail["local_checks"][0]["receipt"] = review_receipt
+        detail["deployment"] = {"target": "fixture", "environment": "local", "version": "v1"}
         path = self.report("release", details=detail)
         result = self.flow.complete("release", str(path), request_approval=True)
         self.assertEqual(result["status"], "waiting_human")
         with self.assertRaises(HarnessError):
             self.flow.enter("deploy")
         self.flow.approve("release", "fixture", "Approve this local deployment packet")
-        self.assertEqual(self.finish_adapter("deploy")["status"], "complete")
+        self.flow.enter("deploy")
+        receipt = runner.run(self.flow, "adapter", "deploy", authorization="确认部署",
+                             deployment_scope={"target": "fixture", "environment": "local", "version": "v1"})
+        self.assertEqual(receipt["status"], "passed", receipt)
+        report = self.report("deploy", adapter_run=receipt["id"])
+        self.assertEqual(self.flow.complete("deploy", str(report))["status"], "complete")
+
+    def test_release_binds_target_and_separates_readiness_from_execution(self):
+        self.adapters()
+        path = self.root / ".harness/project.json"
+        config = read_json(path)
+        target = {"target": "billing", "environment": "staging", "version": "v1"}
+        observed = self.flow.directory / "deployed-version"
+        config["adapters"]["deploy"]["argv"] = [sys.executable, "-c",
+            'import json,os,sys; req=json.load(open(os.environ["HARNESS_REQUEST"])); '
+            'actual=dict(req["release"]["deployment"], version=open(sys.argv[1]).read()); '
+            'print(json.dumps(dict(schema_version=1, status="pass", summary="Local fixture",'
+            'deployment_id="d1", deployment=actual)))', str(observed)]
+        atomic_json(path, config)
+        self.commit("Select the fixture deployment target")
+        self.flow.sync_config("Check deployment scope")
+        self.flow.configure_flow({"target": "deployed"}, "Approved local fixture exercise")
+        self.light_review()
+        for stage in ("push", "pr", "monitor"):
+            self.finish_adapter(stage)
+        self.flow.enter("release")
+        checks = {key: {"status": "pass", "evidence": "Fixture readiness"}
+                  for key in ("verification", "rollback", "observability", "risks")}
+        for key in (None, "target", "environment", "version"):
+            incomplete = {"checklist": checks}
+            if key:
+                incomplete["deployment"] = dict(target, **{key: " "})
+            self.flow.complete("release", str(self.report("release", details=incomplete)), request_approval=True)
+            with self.assertRaisesRegex(HarnessError, "refusal"):
+                self.flow.approve("release", "user", "不批准发布，禁止部署")
+            with self.assertRaisesRegex(HarnessError, "reopen release"):
+                self.flow.approve("release", "user", "Approve readiness")
+            self.flow.reopen("release", "Specify the release destination and version")
+            self.flow.enter("release")
+        report = self.report("release", details={"checklist": checks, "deployment": target})
+        self.flow.complete("release", str(report), request_approval=True)
+        for note in ("不批准发布，禁止部署", "禁止上线", "Do not approve this release", "pending approval"):
+            with self.assertRaises(HarnessError):
+                self.flow.approve("release", "user", note)
+        self.flow.approve("release", "user", "Approve this release packet, do not deploy")
+        self.flow.enter("deploy")
+        state = self.flow.load()
+        approved = state["stages"]["release"]["approval"]
+        self.assertEqual(approved["actor"], "user")
+        self.assertEqual(approved["note"], "Approve this release packet, do not deploy")
+        self.assertEqual(approved.pop("deployment"), target)
+        atomic_json(self.flow.path, state)  # Simulate a pre-upgrade approval without a bound target.
+        with self.assertRaisesRegex(HarnessError, "reopen release"):
+            runner.run(self.flow, "adapter", "deploy", authorization="Deploy v1 to staging")
+        approved["deployment"] = target
+        atomic_json(self.flow.path, state)
+        with self.assertRaisesRegex(HarnessError, "deployment-scope"):
+            runner.run(self.flow, "adapter", "deploy", authorization="Deploy v2 to staging only")
+        for note in ("禁止部署", "Approve this release packet, do not deploy", "批准方案，先不要上线",
+                     "批准发布方案", "pending", "等待部署审批", "Awaiting approval to deploy"):
+            with self.assertRaises(HarnessError):
+                runner.run(self.flow, "adapter", "deploy", authorization=note, deployment_scope=target)
+
+        from harness.cli import execute, parser
+
+        def deploy(note, scope):
+            return execute(parser().parse_args(["--repo", str(self.root), "--task", self.flow.task,
+                           "run-adapter", "deploy", "--authorization", note, "--deployment-scope", scope]))
+
+        for scope in (dict(target, version="v2"), dict(target, environment="production"),
+                      dict(target, target="search"), {"target": "billing"}, dict(target, extra="v2")):
+            with self.assertRaisesRegex(HarnessError, "deployment-scope"):
+                deploy("Deploy v2 to staging only", json.dumps(scope))
+        with self.assertRaisesRegex(HarnessError, "Duplicate"):
+            deploy("确认部署", '{"version":"v2","target":"billing","environment":"staging","version":"v1"}')
+        self.assertFalse(any(r["stage"] == "deploy" for r in self.flow.load()["runs"]))
+        observed.write_text("v2")
+        mismatch = runner.run(self.flow, "adapter", "deploy", authorization="Deploy v1 to staging",
+                              deployment_scope=target)
+        self.assertEqual(mismatch["status"], "unresolved")
+        self.assertIn("approved target", mismatch["error"])
+        runner.reconcile(self.flow, mismatch["id"], "Staging fixture reset after readback mismatch")
+        observed.write_text("v1")
+        rc = deploy("Deploy v1 to staging, do not push", json.dumps(target))
+        self.assertEqual(rc["deployment_scope"], target)
+        self.assertEqual(rc["status"], "passed", rc["error"])
+        self.assertEqual(rc["authorization"], "Deploy v1 to staging, do not push")
+        self.assertEqual(rc["response"]["deployment"], target)
+        self.assertEqual(rc["release"]["head"], self.git("rev-parse", "HEAD"))
+        self.assertEqual(rc["release"]["approval_digest"], self.flow.load()["stages"]["release"]["approval"]["digest"])
+        self.assertEqual(self.flow.complete("deploy", str(self.report("deploy", adapter_run=rc["id"])))["status"], "complete")
 
     def test_remote_integration_position_is_respected_and_reopen_uses_task_order(self):
         self.adapters()

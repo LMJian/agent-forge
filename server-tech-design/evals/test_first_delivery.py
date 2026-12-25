@@ -26,6 +26,15 @@ sequenceDiagram
 
 
 class FirstDeliveryTests(unittest.TestCase):
+    def test_failed_or_unconditional_save_is_not_persistence_evidence(self):
+        for rule in ("无论是否已保存，均返回", "若写入失败，仍然返回", "若未保存，也返回",
+                     "return even if not saved"):
+            with self.subTest(rule=rule):
+                draft = CORRECT_DRAFT.replace("返回匹配的已保存记录（可以为空）", rule + " profile.updated 记录")
+                self.assertTrue(findings(draft))
+        filtered = CORRECT_DRAFT.replace("返回匹配的已保存记录（可以为空）", "若写入失败，不返回 profile.updated 记录")
+        self.assertEqual(findings(filtered), [])
+
     def test_accepts_existing_input_value_and_saved_only_read(self):
         self.assertEqual(findings(CORRECT_DRAFT), [])
 

@@ -81,6 +81,12 @@ invalidates the affected suffix. Use it for actual scope changes, not to hide fa
 Excluded stages remain excluded on reopen. If separate design/test design is removed after
 intake, intake reopens to supply the required compact approach/verification.
 
+An accepted Codex intake retains its case obligations. Before switching away from Codex or
+changing when an accepted preview can be verified, reopen intake with the user's scope decision.
+If a project configuration change alters those bindings, `sync-config` reopens intake for review.
+Record the specific affected cases and approved exclusions. Reopening integration alone does
+not resolve a failed check or make it eligible for an applicability skip.
+
 Capability flags use `--capability SLOT=PROVIDER`; each supplied slot overrides only that slot.
 `--domain backend` selects a design method without changing the profile or endpoint. Changing
 a provider, or a domain affecting design/audit, invalidates that stage and its downstream work.

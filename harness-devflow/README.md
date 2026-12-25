@@ -147,12 +147,20 @@ intake/review 通过 `details.engineering` 说明六类工程风险及适用检�
 格式及反例要求见 [工程预算与最小改动](references/engineering-budgets.md)。
 
 ```bash
+# 测试与分发校验专用，在开发虚拟环境中安装，运行插件无须安装
+python3 -m pip install "PyYAML>=6,<7"
 python3 -m unittest discover -s tests -v
 python3 scripts/validate_distribution.py
 ```
 
 测试使用临时 Git 仓库、真实命令、工作树和公开 CLI，覆盖失败、输入变化、审批、产品验收、人工排除和旧任务兼容。
-测试用例不是其他宿主的产品兼容承诺。实际安装与新的真实项目效果需要分别记录。
+分发时保存源码提交和校验器输出的 `package_sha256`。升级后在实际缓存再执行一次，比较共享文件摘要，
+另查宿主专用清单、启用状态和版本。测试、安装和新会话触发结果要分别记录，见 [路由与行为评测](evals/README.md)。
+
+升级到 1.0.6 时，使用旧扫描器生成的设计证据应重新核验。旧 GitHub PR 回执缺少仓库或分支时，
+先核实现有 PR，再刷新回执。部署前必须在 `details.deployment` 中提供目标、环境及版本，
+执行时用 `--deployment-scope` 独立传入用户授权的范围，由适配器回读同一组字段。
+缺少范围的旧审批需重新打开 release。详见 [部署适配器示例](references/adapters.md#request)。
 
 - [Codex 工作流设计依据](docs/codex-retrospective.md)
 - [运行时与结果格式](skills/flow/references/runtime.md)

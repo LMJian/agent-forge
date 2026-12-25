@@ -79,7 +79,7 @@ Write actual artifacts, then a JSON result body without `schema_version` or `sta
 
 `submit` fills the stage envelope and selects current successful check/adapter receipts. It does
 not invent findings, acceptance coverage or successful verification. Every artifact is a nonempty
-file and is hashed. Review and design audit need an explicit `findings` array. Findings contain
+file and is hashed. Codex intake, review and design audit require explicit `findings` (use `[]` when clear). Findings contain
 `severity: blocker | warning | suggestion` and `message`; a blocker needs actual resolution and
 `resolved: true` before completion.
 
@@ -92,7 +92,7 @@ file and is hashed. Review and design audit need an explicit `findings` array. F
 | implement | Every module verified and integrated; cite the implementation results |
 | review, integration | Actual successful configured checks for the current code; receipts may be explicitly supplied as `checks` |
 | interfaces, push, pr, monitor, deploy | Matching real adapter result; `adapter_run` may be explicit; monitor requires observed `merged` |
-| release | `details.checklist` for `verification`, `rollback`, `observability`, `risks`, each with `status: pass | not_applicable` and actual `evidence` |
+| release | Approval requires `details.deployment` with nonempty `target`, `environment`, `version`, plus `details.checklist` for `verification`, `rollback`, `observability`, `risks`, each with `status: pass | not_applicable` and actual `evidence` |
 | knowledge | `details.outcome: draft | no_changes` and the actual notes or rationale |
 
 Modules use a result body without `schema_version` or `module`:
@@ -141,6 +141,7 @@ and requires an actual change. A no-change result does not waive product accepta
 run-check unit
 run-check unit --module storage
 run-adapter push --authorization <existing-user-authorization>
+run-adapter deploy --authorization '<actual execution decision>' --deployment-scope '<target, environment and version as JSON>'
 authorize-branch --module storage --actor user --note '<actual prior user approval>'
 prepare-module storage
 attach-worktree storage --path <actual-host-worktree>

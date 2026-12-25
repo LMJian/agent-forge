@@ -180,16 +180,19 @@ def scan(workflow, state, proposal_path=None):
     if proposal_path:
         file = inside(root, proposal_path)
         require(file.stat().st_size <= MAX_TOTAL, "Proposal exceeds the 16MiB budget")
-        proposal = read_json(file).get("files")
-        require(isinstance(proposal, dict) and len(proposal) <= MAX_PROPOSAL_PATHS,
+        files = read_json(file).get("files")
+        require(isinstance(files, dict) and len(files) <= MAX_PROPOSAL_PATHS,
                 f"Proposal needs a files map with at most {MAX_PROPOSAL_PATHS} paths")
-        for name, value in proposal.items():
-            require(isinstance(name, str) and name and not Path(name).is_absolute() and ".." not in Path(name).parts,
+        for raw, value in files.items():
+            path = Path(raw)
+            require(path.parts and not path.anchor and ".." not in path.parts and "\0" not in raw,
                     "Proposal file names must be repository-relative")
+            # Match Git's spelling before exclusions, policy matching and supersession.
+            name = path.as_posix()
+            require(name not in proposal, f"Duplicate proposal path after normalization: {name}")
             require(value is None or isinstance(value, str) and len(value.encode()) <= MAX_FILE, "Invalid proposed file")
             require(not _excluded(name), "Proposal cannot alter Harness evidence or excluded test files")
-            if value is not None:
-                proposal[name] = _source_text(value)
+            proposal[name] = _source_text(value) if value is not None else None
         proposal_ref = {"path": file.relative_to(root).as_posix(), "sha256": _hash(file.read_text())}
     fingerprint = vcs.fingerprint(root)
     supported = []
@@ -270,9 +273,13 @@ def scan(workflow, state, proposal_path=None):
                 review_requirements.setdefault(risk, []).append({"path": name, "symbol": symbol})
     for name, (kinds, old, new) in opaque.items():
         try:
-            sql = name.endswith(".sql")
-            before = _tokens(old, sql=sql) if old is not None else None
-            after = _tokens(new, sql=sql) if new is not None else None
+            # Only normalize languages with a known lexer. Whitespace and // can
+            # be significant in declared policy files (YAML nesting and URLs).
+            before, after = old, new
+            if name.endswith((".sql", ".proto", ".thrift")):
+                sql = name.endswith(".sql")
+                before = _tokens(old, sql=sql) if old is not None else None
+                after = _tokens(new, sql=sql) if new is not None else None
             compare(name, {(kind, "file_contract"): before for kind in kinds} if before is not None else {},
                           {(kind, "file_contract"): after for kind in kinds} if after is not None else {})
         except HarnessError as error:
@@ -292,29 +299,68 @@ def scan(workflow, state, proposal_path=None):
     return result
 
 
-def approved_ids(workflow, state):
-    allowed = set()
+def _approved_by_path(workflow, state):
+    allowed, covered = {}, set()
     policy, scanner = digest(state["config"].get("contract_paths", {})), _scanner_digest()
-    stage_sets = [state["stages"], *(h["stages"] for h in state["history"] if "stages" in h)]
+    stage_sets = [state["stages"], *(h["stages"] for h in reversed(state["history"]) if "stages" in h)]
     for stages in stage_sets:
-        for name in ("design_approval", "review"):
+        for name in ("review", "design_approval"):
             item = stages.get(name, {})
-            if item.get("status") != "done" or not item.get("contract_approval"):
+            grant = item.get("contract_approval")
+            if item.get("status") != "done" or not grant:
+                continue
+            # A proposal contains complete files. A later decision replaces all
+            # earlier deltas on those files, even if it returns one to baseline.
+            # Record this before checking evidence: damaged evidence must never
+            # resurrect a superseded decision.
+            by_path = grant.get("by_path", {})
+            current = by_path.keys() - covered
+            covered.update(current)
+            if not current or grant.get("base_sha") != state["base_sha"] or (
+                    grant.get("scanner_digest") != scanner or grant.get("policy_digest") != policy):
                 continue
             try:
                 verify_snapshots(workflow.root, item["evidence"])
-                grant = item["contract_approval"]
-                if (grant["base_sha"] == state["base_sha"] and grant.get("scanner_digest") == scanner and
-                        grant["policy_digest"] == policy):
-                    allowed.update(grant["ids"])
-            except (HarnessError, KeyError):
-                continue  # Stale approval is not permission; current scan remains blocked.
+            except (HarnessError, KeyError, OSError):
+                continue
+            for path in current:
+                allowed[path] = set(by_path[path])
     return allowed
+
+
+def approved_ids(workflow, state):
+    return {key for ids in _approved_by_path(workflow, state).values() for key in ids}
+
+
+def _require_bound_artifacts(workflow, state, artifacts):
+    """A clean checkout can still have proposed changes attached for approval."""
+    approved = _approved_by_path(workflow, state)
+    for entry in artifacts:
+        path = inside(workflow.root, entry)
+        if not path.is_file() or path.stat().st_size > MAX_TOTAL:
+            continue
+        try:
+            data = read_json(path)
+        except (HarnessError, RecursionError):
+            continue  # Ordinary supporting evidence need not be JSON.
+        files = data.get("files")
+        if isinstance(files, dict) and files and all(v is None or isinstance(v, str) for v in files.values()):
+            data = scan(workflow, state, path)
+        elif not {"contract_digest", "scanner_digest", "inputs", "changes", "errors"} <= data.keys():
+            continue
+        # A return to baseline can revoke an approval even with no change IDs.
+        require(not data["errors"] and not data["changes"] and
+                not (data.get("proposal") and any(approved.get(name) for name in data["inputs"])),
+                "Attached contract changes require details.design_changes with the scan and proposal")
 
 
 def decision(workflow, state, report):
     details = report.get("details", {}).get("design_changes")
     if details is None:
+        if report.get("stage") == "design_approval":
+            # Do not ask for a decision on an already-detected change with no binding.
+            enforce(workflow, state)
+            _require_bound_artifacts(workflow, state, report["artifacts"])
         return None, []
     require(isinstance(details, dict), "details.design_changes must be an object")
     for field in ("reason", "interfaces", "storage", "impact", "verification"):
@@ -324,10 +370,17 @@ def decision(workflow, state, report):
     actual = scan(workflow, state, (saved.get("proposal") or {}).get("path"))
     require(saved.get("contract_digest") == actual["contract_digest"] and saved.get("proposal") == actual["proposal"],
             "Design scan/proposal changed; generate a new scan and decision packet")
+    require(state["workflow"]["entry"] != "review" or not saved.get("proposal"),
+            "Review-only approval requires a scan of the actual checkout")
     require(not actual["errors"], "Unparsed contract inputs must be fixed before approval")
     evidence = [path, *([actual["proposal"]["path"]] if actual["proposal"] else [])]
-    require(set(evidence) <= set(report["artifacts"]), "Scan and proposal must be declared approval artifacts")
-    grant = {"ids": [c["id"] for c in actual["changes"]], "base_sha": actual["base_sha"],
+    declared = {inside(workflow.root, entry) for entry in report["artifacts"]}
+    require(all(inside(workflow.root, entry) in declared for entry in evidence),
+            "Scan and proposal must be declared approval artifacts")
+    by_path = {name: [] for name in actual["inputs"]}
+    for change in actual["changes"]:
+        by_path[change["path"]].append(change["id"])
+    grant = {"ids": [c["id"] for c in actual["changes"]], "by_path": by_path, "base_sha": actual["base_sha"],
              "policy_digest": actual["policy_digest"], "contract_digest": actual["contract_digest"],
              "scanner_digest": actual["scanner_digest"]}
     return grant, evidence

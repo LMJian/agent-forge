@@ -28,13 +28,11 @@ def main():
     if not destinations:
         raise ValueError("Remote has no push destination")
     # Force revision parsing even if a branch or tag is named after the SHA.
-    git("push", "--no-follow-tags", args.remote, f"{request['head']}^{{commit}}:{ref}", timeout=180)
-    # A named remote's fetch URL may differ from its push URLs. Verify every
-    # destination that Git actually pushes to, including pushInsteadOf rewrites.
-    for destination in destinations:
-        observed = git("ls-remote", "--exit-code", "--", destination, ref, timeout=60)
-        if observed.split() != [request["head"], ref]:
-            raise ValueError("Push returned but a push destination's branch does not match the reviewed commit; reconcile before retrying")
+    try:
+        push_and_verify(git, args.remote, request["head"], ref, destinations)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(json.dumps({"schema_version": 1, "status": "unknown", "summary": str(error)}))
+        sys.exit(1)
     # A literal commit refspec cannot use -u. Match its settings even if the
     # remote has a custom fetch mapping or does not fetch this branch.
     summary = "Reviewed branch pushed"
@@ -45,6 +43,16 @@ def main():
         summary += f". Remote verified, but local upstream setup failed: {error}"
     print(json.dumps({"schema_version": 1, "status": "pass", "summary": summary,
                       "remote": args.remote, "head": request["head"], "remote_head": request["head"], "ref": ref}))
+
+
+def push_and_verify(git, remote, head, ref, destinations):
+    git("push", "--no-follow-tags", remote, f"{head}^{{commit}}:{ref}", timeout=180)
+    # A named remote's fetch URL may differ from its push URLs. Verify every
+    # destination that Git actually pushes to, including pushInsteadOf rewrites.
+    for destination in destinations:
+        observed = git("ls-remote", "--exit-code", "--", destination, ref, timeout=60)
+        if observed.split() != [head, ref]:
+            raise ValueError("Push returned but a push destination's branch does not match the reviewed commit; reconcile before retrying")
 
 
 if __name__ == "__main__":

@@ -145,7 +145,7 @@ Harness 已在 `harness-devflow/skills/` 内包含两个专业 Skill 及全部�
 
 ## 维护与验证
 
-本地和 GitHub Actions 共用检查入口。准备 Python 3.10+、Git、Go、ripgrep 和 Node.js 后运行：
+本地和 GitHub Actions 共用检查入口。准备 Python 3.10+、Git、Go、ripgrep 和 Node.js 后运行。分发校验和测试还需要 PyYAML，可在开发虚拟环境中执行 `python3 -m pip install "PyYAML>=6,<7"`，插件运行时不依赖它。
 
 ```bash
 ./scripts/check.sh

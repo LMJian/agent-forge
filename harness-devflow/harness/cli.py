@@ -49,6 +49,12 @@ def selected_options(args):
     return result
 
 
+def deployment_fields(pairs):
+    fields = dict(pairs)
+    require(len(fields) == len(pairs), "Duplicate --deployment-scope field")
+    return fields
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Codex development harness")
     p.add_argument("--version", action="version", version=__version__)
@@ -159,6 +165,9 @@ def parser() -> argparse.ArgumentParser:
         cmd.add_argument("--authorization")
         if name == "run-check":
             cmd.add_argument("--module")
+        else:
+            cmd.add_argument("--deployment-scope", metavar="JSON",
+                             help="For deploy, the target, environment and version authorized for execution")
     abandon = commands.add_parser("reconcile-run")
     abandon.add_argument("run_id")
     abandon.add_argument("--reason", required=True)
@@ -180,6 +189,7 @@ def parser() -> argparse.ArgumentParser:
     record = commands.add_parser("record-monitor")
     record.add_argument("--provider", required=True)
     record.add_argument("--handle", required=True)
+    record.add_argument("--replace-handle", help="Previous handle after checking the actual host schedule")
     return p
 
 
@@ -339,8 +349,13 @@ def execute(args: argparse.Namespace) -> dict:
     if cmd == "collect-recon":
         return runner.run(w, "capability", "recon", scopes=args.scope, keywords=args.keyword)
     if cmd in {"run-check", "run-adapter"}:
+        scope = getattr(args, "deployment_scope", None)
+        if scope is not None:
+            scope = json.loads(scope, object_pairs_hook=deployment_fields)
+            require(isinstance(scope, dict), "--deployment-scope must be a JSON object")
         return runner.run(w, "check" if cmd == "run-check" else "adapter", args.name,
-                          authorization=args.authorization, module=getattr(args, "module", None))
+                          authorization=args.authorization, module=getattr(args, "module", None),
+                          deployment_scope=scope)
     if cmd == "reconcile-run":
         return runner.reconcile(w, args.run_id, args.reason)
     if cmd == "prepare-module":
@@ -362,13 +377,21 @@ def execute(args: argparse.Namespace) -> dict:
         with file_lock(w.lock_path):
             state = w.load()
             require(current(state) == "monitor", "A monitor handle can only be attached at monitor")
-            state["monitor"] = {"provider": args.provider, "handle": args.handle}
-            w.save(state, "monitor_attached", provider=args.provider, handle=args.handle)
+            require(args.provider.strip() and args.handle.strip(), "A provider and scheduler handle are required")
+            previous = state.get("monitor")
+            selected = {"provider": args.provider, "handle": args.handle}
+            if previous == selected:
+                return w.summary(state)
+            require(args.replace_handle == (previous or {}).get("handle"),
+                    "Inspect the existing host schedule before using --replace-handle with its current handle")
+            state["monitor"] = selected
+            w.save(state, "monitor_attached", previous=previous, **selected)
             return w.summary(state)
     if cmd == "export":
         with file_lock(w.lock_path):
             state = w.load(active=False, config_check=False)
-            summary = w.summary(state)
+            code = vcs.fingerprint(w.root)
+            summary = w.summary(state, code=code)
             lines = [f"# Harness task: {w.task}", "", state["goal"], "",
                      f"Branch: `{state['branch']}` · Status: `{summary['status']}`", "",
                      f"Workflow: {state['workflow']['profile']} · Target: {state['workflow']['target']}", "",
@@ -377,7 +400,7 @@ def execute(args: argparse.Namespace) -> dict:
                 item = state["stages"][stage]
                 evidence = item.get("report", item.get("reason", "")).replace("|", "\\|").replace("\n", " ")
                 lines.append(f"| {stage} | {item['status']} | {evidence} |")
-            diagnostics = guidance.packet(w, state, summary, with_context=False)["diagnostics"]
+            diagnostics = guidance.packet(w, state, summary, with_context=False, code=code)["diagnostics"]
             lines.extend(["", "## Recovery", ""])
             if diagnostics["next_command"]:
                 import shlex

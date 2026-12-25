@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Validate the distributable without relying on an installed host or third-party libs."""
+"""Offline package checks. PyYAML is a build dependency, never a runtime import."""
 from hashlib import sha256
 from pathlib import Path
 import json
 import re
 import sys
+
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -12,10 +14,40 @@ from harness.cli import skill_for
 from harness.model import STAGES, BUNDLED_CAPABILITIES, validate_config
 
 
+def check_skill(path):
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if not lines or lines[0] != "---" or "---" not in lines[1:]:
+        return False
+    end = lines.index("---", 1)
+    header = "\n".join(lines[1:end])
+    try:
+        data = yaml.safe_load(header)
+        if not isinstance(data, dict) or len(data) != len(yaml.compose(header, Loader=yaml.SafeLoader).value):
+            return False  # Duplicate fields are ambiguous across hosts.
+    except (yaml.YAMLError, RecursionError):
+        return False
+    name, description = data.get("name"), data.get("description")
+    return (name == path.parent.name and len(name) <= 64
+            and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name)
+            and isinstance(description, str) and bool(description.strip()) and len(description) <= 1024
+            and any(line.strip() for line in lines[end + 1:]))
+
+
 def validate(root=ROOT):
     errors = []
-    manifest = json.loads((root / ".codex-plugin/plugin.json").read_text())
+    try:
+        manifest = json.loads((root / ".codex-plugin/plugin.json").read_text())
+    except (OSError, ValueError) as exc:
+        return [f"Cannot load Codex manifest: {exc}"]
+    if not isinstance(manifest, dict) or not all(isinstance(manifest.get(k), str) for k in ("name", "version")):
+        return ["Invalid Codex manifest name or version"]
     name, version = manifest["name"], manifest["version"]
+    if manifest.get("skills") not in ("./skills/", "./skills") or not (root / "skills").is_dir():
+        errors.append("Codex manifest must discover the packaged ./skills/ directory")
+    for entry in ("scripts/harness.py", "harness/cli.py", "harness/go_contracts.go", "dsh/index.js"):
+        path = root / entry
+        if not path.is_file() or not path.stat().st_size or not path.resolve().is_relative_to(root.resolve()):
+            errors.append(f"Missing or invalid runtime file: {entry}")
     cache_layout = root.name == version and root.parent.name == name
     if root.name != name and not cache_layout:
         errors.append("Expected plugin source directory or Codex name/version cache layout")
@@ -28,8 +60,7 @@ def validate(root=ROOT):
     if actual != expected:
         errors.append(f"Skill routing mismatch: expected {expected}, found {actual}")
     for path in (root / "skills").glob("*/SKILL.md"):
-        text = path.read_text()
-        if not text.startswith(f"---\nname: {path.parent.name}\n") or "\ndescription: " not in text:
+        if not path.resolve().is_relative_to(root.resolve()) or not check_skill(path):
             errors.append(f"Invalid skill discovery frontmatter: {path}")
     for path in root.rglob("*.md"):
         if any(p in {".git", "dist", ".harness"} for p in path.relative_to(root).parts):
@@ -62,6 +93,19 @@ def validate(root=ROOT):
 def skill_files(directory):
     return {str(p.relative_to(directory)): p.read_bytes() for p in directory.rglob("*")
             if p.is_file() and p.name != ".DS_Store" and "__pycache__" not in p.parts}
+
+
+def package_digest(root):
+    """Hash shared file names and bytes. Host-only overrides are verified separately."""
+    files = {}
+    for path in root.rglob("*"):
+        relative = path.relative_to(root)
+        if (relative.parts[0] in {".git", ".harness", "dist", ".claude-plugin"}
+                or "__pycache__" in relative.parts or path.name == ".DS_Store"):
+            continue
+        if path.is_file():
+            files[relative.as_posix()] = sha256(path.read_bytes()).hexdigest()
+    return sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()
 
 
 def bundled_drift(root):
@@ -101,5 +145,8 @@ def bundled_drift(root):
 
 if __name__ == "__main__":
     found = validate()
-    print(json.dumps({"status": "failed" if found else "passed", "errors": found}, indent=2))
+    result = {"status": "failed" if found else "passed", "errors": found}
+    if not found:
+        result["package_sha256"] = package_digest(ROOT)
+    print(json.dumps(result, indent=2))
     sys.exit(bool(found))

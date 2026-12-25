@@ -133,7 +133,16 @@ def status(root, group_id):
     group = read_json(path(root, group_id))
     observations, problems, states = inspect(group)
     passed = []
+    # Retain previous rounds for audit, but evaluate only the selected integration epoch.
+    historical = set()
+    owner = group["integration"]["repository"]
+    if owner in states:
+        _, state = states[owner]
+        epoch = state["stages"]["integration"]["epoch"]
+        historical = {r["id"] for r in state["runs"] if r["stage"] == "integration" and r["epoch"] != epoch}
     for check in group["checks"]:
+        if check["repository"] == owner and check["run_id"] in historical:
+            continue
         try:
             check_receipt(group, states, check["repository"], check["run_id"])
             passed.append({"repository": check["repository"], "run_id": check["run_id"]})

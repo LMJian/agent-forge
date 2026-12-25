@@ -10,7 +10,7 @@ import uuid
 from . import git as vcs
 from . import executors
 from .hosts import module_path, resolve
-from .engine import Workflow, current
+from .engine import Workflow, current, release_decision
 from .model import HarnessError, digest, nonempty, now, require
 from .storage import atomic_json, file_lock, inside, snapshots, verify_snapshots
 
@@ -21,7 +21,7 @@ MAX_RESPONSE_BYTES = 1024 * 1024
 def validate_response(response: object, stage: str) -> dict:
     require(isinstance(response, dict) and response.get("schema_version") == 1,
             "Adapter stdout must be one JSON object with schema_version=1")
-    require(response.get("status") in ("pass", "pending", "fail"), "Invalid adapter status")
+    require(response.get("status") in ("pass", "pending", "fail", "unknown"), "Invalid adapter status")
     nonempty(response.get("summary"), "adapter.summary")
     if response["status"] == "pass":
         if stage == "pr":
@@ -35,8 +35,11 @@ def validate_response(response: object, stage: str) -> dict:
 
 
 def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None = None,
-        module: str | None = None, scopes: list[str] | None = None, keywords: list[str] | None = None) -> dict:
+        module: str | None = None, scopes: list[str] | None = None, keywords: list[str] | None = None,
+        deployment_scope: dict | None = None) -> dict:
     require(kind in {"check", "adapter", "capability"}, "Unknown command kind")
+    require(deployment_scope is None or (kind == "adapter" and name == "deploy"),
+            "--deployment-scope applies only to the deploy adapter")
     with file_lock(workflow.lock_path):
         state = workflow.load()
         workflow.consistent(state, recover_checks=kind == "check" and module is None)
@@ -67,7 +70,10 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
             if spec["effect"] == "external":
                 nonempty(authorization, "authorization (quote the user's existing authorization)")
             if stage == "deploy":
-                require(state["stages"]["release"]["status"] == "done", "Release approval is required")
+                release_decision(authorization, execute=True)
+                release = workflow.approved_release(state)
+                require(deployment_scope == release["deployment"],
+                        "Provide --deployment-scope from execution consent matching the approved target, environment and version")
         elif kind == "check":
             probe = stage == "intake" and state["workflow"]["profile"] == "codex"
             require(probe or stage in {"implement", "review", "integration"}, "Checks cannot run in this stage")
@@ -137,6 +143,9 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
                    "idempotency_key": token,
                    "prior_results": [r.get("response") for r in state["runs"]
                                      if r["kind"] == "adapter" and r["status"] == "passed"]}
+        if stage == "deploy":
+            request["release"] = receipt["release"] = release
+            receipt["deployment_scope"] = deployment_scope
         if scope is not None:
             request["check_scope"] = receipt["scope"] = scope
         atomic_json(directory / "request.json", request)
@@ -200,12 +209,22 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
                 result["error"] = result["error"] or analysis["coverage"]["reason"]
             elif any(f["severity"] == "blocker" for f in analysis["findings"]):
                 result["error"] = result["error"] or "Static findings contain unresolved blockers"
-        if kind == "adapter" and not result["error"]:
+        if kind == "adapter" and not result["timed_out"] and (not result["error"] or spec["effect"] == "external"):
+            # Process completion alone cannot establish the outcome of an external write.
+            if spec["effect"] == "external":
+                result["outcome"] = "unknown"
             require((directory / "stdout.log").stat().st_size <= MAX_RESPONSE_BYTES,
                     "Adapter response exceeds 1 MiB; put diagnostics on stderr")
-            result["response"] = validate_response(json.loads((directory / "stdout.log").read_text()), stage)
-            if result["response"]["status"] == "fail":
-                result["error"] = result["response"]["summary"]
+            response = validate_response(json.loads((directory / "stdout.log").read_text()), stage)
+            result["response"] = response
+            if response["status"] in ("unknown", "fail"):
+                result["error"] = response["summary"]
+                result["outcome"] = "unknown" if response["status"] == "unknown" else "completed"
+            elif not result["error"]:
+                if stage == "deploy" and response["status"] == "pass":
+                    require(response.get("deployment") == request["release"]["deployment"],
+                            "Deployment result does not match the approved target, environment and version")
+                result["outcome"] = "completed"
         if kind == "capability" and not result["error"]:
             require((directory / "stdout.log").stat().st_size <= MAX_RESPONSE_BYTES, "Collector output exceeds 1 MiB; narrow its scope")
             result["response"] = json.loads((directory / "stdout.log").read_text())

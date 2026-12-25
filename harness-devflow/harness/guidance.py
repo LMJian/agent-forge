@@ -17,9 +17,13 @@ def command(workflow, *args) -> list[str]:
             "--repo", str(workflow.root), "--task", workflow.task, *args]
 
 
-def packet(workflow, state: dict, summary: dict | None = None, *, with_context=True) -> dict:
-    summary = workflow.summary(state) if summary is None else summary
-    result = work_packet(workflow, state, summary, with_context=with_context)
+def packet(workflow, state: dict, summary: dict | None = None, *, with_context=True, code=None) -> dict:
+    # A single read under the task lock. Never retain a fingerprint across writes or requests.
+    code = code or vcs.fingerprint(workflow.root)
+    summary = workflow.summary(state, code=code) if summary is None else summary
+    result = work_packet(workflow, state, summary, with_context=with_context, code=code)
+    if state.get("monitor"):
+        result["monitor"] = state["monitor"]
     stage, action = result["stage"], result["action"]
     stale = {issue["stage"] for issue in summary["stale"]}
     blockers = list(summary["stale"])
@@ -98,12 +102,12 @@ def packet(workflow, state: dict, summary: dict | None = None, *, with_context=T
     return result
 
 
-def work_packet(workflow, state: dict, summary: dict, *, with_context: bool) -> dict:
+def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, code: str) -> dict:
     from .cli import skill_for
     from .context import references
     stage = current(state)
     result = {"task": workflow.task, "goal": state["goal"], "repository": str(workflow.root),
-              "head": vcs.head(workflow.root), "fingerprint": vcs.fingerprint(workflow.root),
+              "head": vcs.head(workflow.root), "fingerprint": code,
               "initial_dirty": state["initial_dirty"], "assistance": state["workflow"]["assistance"],
               "execution": resolve(state["config"]["host"], state["workflow"]["assistance"]),
               "status": summary["status"], "stage": stage, "inputs": [],
@@ -122,7 +126,7 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool) -> 
     if summary["stale"]:
         result["action"] = {"kind": "repair_evidence", "problems": summary["stale"]}
         if (stage in {"review", "integration"} and all(p["stage"] in {"review", "integration"} for p in summary["stale"])
-                and not workflow.stale(state, recover_checks=True)):
+                and not workflow.stale(state, recover_checks=True, code=code)):
             result["action"]["command"] = command(workflow, "verify", "--fresh")
         return result
     if state.get("mr") and state["stages"]["push"]["status"] == "done":
@@ -141,6 +145,8 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool) -> 
     base = Path(__file__).resolve().parent.parent
     result["skill"] = str(base / "skills" / skill_for(stage) / "SKILL.md")
     result["checks"] = state["config"]["stage_checks"].get(stage, [])
+    if stage == "intake" and state["workflow"]["profile"] == "codex":
+        result["result_template"] = {"status": "pass", "summary": "", "artifacts": [], "findings": [], "details": {}}
     if stage in {"intake", "review"}:
         from .engineering import AREAS
         result["engineering"] = {"areas": list(AREAS),
@@ -229,8 +235,10 @@ def advance(workflow) -> dict:
         if result["stage"] == "design_approval" and not state["workflow"]["enabled"]["design"]:
             intake = workflow.report_for(state, "intake")
             target = workflow.directory / "artifacts" / f"decision-{uuid.uuid4().hex[:12]}.json"
+            details = intake["details"]
             atomic_json(target, {"status": "pass", "summary": "Review the concrete Codex feasibility, design, test and task packet",
-                                 "artifacts": intake["artifacts"], "findings": []})
+                                 "artifacts": intake["artifacts"], "findings": [],
+                                 "details": {"design_changes": details["design_changes"]} if "design_changes" in details else {}})
             submit(workflow, str(target))
             return advance(workflow)
     if result["stage"] and result["status"] == "pending" and result["action"]["kind"] not in {"inspect_execution", "repair_evidence"}:
@@ -304,6 +312,7 @@ def handoff(workflow, output: str) -> dict:
 def inspect(workflow) -> dict:
     with file_lock(workflow.lock_path):
         state = workflow.load(active=False, config_check=False)
-        summary = workflow.summary(state)
-        data = packet(workflow, state, summary, with_context=False)
+        code = vcs.fingerprint(workflow.root)
+        summary = workflow.summary(state, code=code)
+        data = packet(workflow, state, summary, with_context=False, code=code)
         return {**summary, "diagnostics": data["diagnostics"], "action": data["action"]}

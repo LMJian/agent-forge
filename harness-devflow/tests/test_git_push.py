@@ -59,6 +59,7 @@ class PushDestinationTests(unittest.TestCase):
         self.git("commit", "--allow-empty", "-m", "Unreviewed")
         result = self.push()
         self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout)["status"], "fail")
         self.assert_head(self.fetch, self.old)
 
     def test_tag_named_after_reviewed_sha_cannot_redirect_push(self):
@@ -117,6 +118,7 @@ class PushDestinationTests(unittest.TestCase):
         result = self.push()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("does not match", json.loads(result.stdout)["summary"])
+        self.assertEqual(json.loads(result.stdout)["status"], "unknown")
         self.assert_head(first, self.head)
         self.assert_head(second, self.old)
 

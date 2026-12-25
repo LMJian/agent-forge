@@ -11,7 +11,20 @@ Release and deploy run only for a deployed endpoint. Local/PR/merged endpoints e
 
 Write a concrete release packet. Request approval with `submit --result ...`; show destination/version, test results and rollback plan. Record the user's actual acceptance using `approve release --actor ... --note ...`. This readiness approval and an authorization to execute deployment are distinct unless the user's wording includes both.
 
-At `deploy`, run the configured adapter with the existing execution authorization. It must deploy the approved version, wait for the real job outcome and return a deployment identifier. Verify health through actual project checks. A submission ID alone is not proof of success. If the user removes deployment from scope, change the endpoint with `configure-flow`; do not mark a skipped deployment as a deployed deliverable.
+Approval requires `details.deployment` with a concrete `target`, `environment` and
+`version`. Reopen release if an older packet or approval lacks this scope. Check any
+existing deployment before rerunning. The adapter verifies these fields before writing
+and returns the observed values as `deployment`. Quote the actual decision separately
+for readiness and execution.
+A denied or pending action must remain pending. Runtime text checks cannot authenticate
+a human decision.
+
+At `deploy`, use `run-adapter deploy --authorization '<actual execution decision>' --deployment-scope '<JSON>'`.
+Resolve the authorized target, environment and version from the user's execution decision
+and its explicit context. A direct confirmation of the displayed scope can suffice. Never
+infer execution permission from readiness approval or copy the approved scope to override
+a narrower decision. If the context is ambiguous, pending or inconsistent, stop before running.
+The adapter must deploy the approved version, wait for the real job outcome and return a deployment identifier. Verify health through actual project checks. A submission ID alone is not proof of success. If the user removes deployment from scope, change the endpoint with `configure-flow`; do not mark a skipped deployment as a deployed deliverable.
 
 Complete `deploy` with its successful receipt and evidence. On failure preserve logs and follow the applicable rollback/repair decision; do not silently redeploy indefinitely. Follow status afterward: capture knowledge only when selected, otherwise finish at the verified deployment.
 

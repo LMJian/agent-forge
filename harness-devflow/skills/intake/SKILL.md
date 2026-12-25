@@ -5,14 +5,15 @@ description: "Define acceptance and implementation tasks for the intake stage of
 
 # Requirement intake
 
-Read [the runtime contract](../flow/references/runtime.md). Run `next` for the selected `intake` stage.
+Run `next` for the selected `intake` stage. Use the [runtime contract](../flow/references/runtime.md) for result fields as needed.
 
 For observation-only work, use the [observation contract](../../references/review-scope.md#observation-only-work).
 Map fields to existing values and missing behavior before coding. If a requested value needs
 new state or business work, explain the gap and the cheapest alternative before expanding scope.
 
-Apply [design changes](../../references/design-changes.md): identify interface/storage changes
-and reuse before coding. Use bundled server-tech-design for a reviewable backend proposal,
+Identify reuse and potential interface, storage or consequential flow changes. For affected
+or uncertain contracts, apply [design changes](../../references/design-changes.md) before coding.
+Use bundled server-tech-design for a reviewable backend proposal,
 including relevant contracts and diagrams. Select `design_approval` for material changes and
 obtain the user's decision before implementation; a short approach field alone is insufficient.
 
@@ -20,7 +21,8 @@ Include `details.engineering` using [engineering budgets](../../references/engin
 Assess the six areas against the actual change; pin applicable workload/bounds and checks
 before coding. Small edits can explain inapplicability and retain one contract regression.
 
-For `profile=codex`, follow [the host contract](../../references/codex-workflow.md).
+For `profile=codex`, start from `next.result_template` and fill in real evidence and `details`.
+Keep `findings` explicit, using `[]` if none. See [the packet contract](../../references/codex-workflow.md).
 Produce one decision packet with architecture/interfaces, feasibility probes, test ownership and
 inline tasks. Include the actual user-entry-to-terminal-outcome journey and evidence for each step;
 see the packet example in the host contract. Use `run-check` during intake for critical assumptions. An unproven primary outcome

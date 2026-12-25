@@ -7,23 +7,23 @@ description: "Start or resume a Harness project workflow when explicitly selecte
 
 Use when Harness is explicitly selected, owns an existing task, or is the configured project
 default. Installation alone does not select Harness for ordinary planning, coding or
-review. A question about a workflow does not start one. Resolve the plugin root from this file's location; the consumer
-repository is the user's target checkout. Read [the runtime contract](references/runtime.md).
-Use [workflow ownership](../../references/routing.md) to select one orchestrator. Never start
-a second workflow over an active task just because a similarly named skill is available.
-Load shared contracts once per task and reuse unchanged instructions and input reports.
-Each stage reads only newly needed or changed context. Module checks and provider-result
-normalization do not require additional full semantic reviews.
+review. Workflow questions need no task. Resolve the plugin root from this file and use the
+user's target checkout as the consumer repository. Resume the existing owner. For ambiguous
+ownership see [routing](../../references/routing.md). Never start a duplicate workflow.
 
-Read [design changes](../../references/design-changes.md) before planning or changing product code.
-New/changed interfaces, storage or consequential flow mechanisms require a concrete design and
-explicit user approval **before** affected implementation, including changes discovered mid-task.
-This applies even when the profile omits design approval. Development tasks select the existing
-gate; `start-review` uses the review-only procedure there. Reuse exact prior approval; ordinary
-internal refactors do not need repeated confirmation.
-Use `design-check` to compare actual or proposed contracts with the pinned baseline; do not rely on
-self-report alone. The shared reference defines prospective proposals, supported extraction and
-unknown coverage. Runtime completion/delivery gates recheck detected changes and their approval.
+## Routine Codex path
+
+For a bounded internal fix, stay on the current branch. Use one module, one intake packet,
+the computed plan, a focused regression and final review. Use `next` for the current action
+and inputs. Read the relevant [runtime sections](references/runtime.md) as needed. Reuse
+unchanged context, decisions and reports. Do not repeat full reviews for individual checks.
+
+Check for new or changed interfaces, storage and consequential mechanisms before planning
+and as work evolves. Run `design-check` against the pinned baseline. For affected or uncertain
+contracts, follow [design changes](../../references/design-changes.md) before editing. Require
+a concrete design and explicit approval of material changes even when the profile omits
+approval. Reuse applicable prior decisions. For `start-review` use the review-only procedure.
+Runtime gates recheck detected changes. Assess unknown coverage explicitly.
 
 ## Start or continue
 
@@ -71,18 +71,22 @@ unknown coverage. Runtime completion/delivery gates recheck detected changes and
 
 - `execute_skill`: read the returned Skill and cited upstream artifacts. Do the work and use
   `submit --result <body.json>`. The runtime creates the envelope and links actual check receipts.
-- `prepare_module`: run its command. Builtin execution returns the checkout; native execution
-  may return a worktree request. Follow that request and `attach-worktree` after creation.
+- `prepare_module`: run its command and use the returned checkout or host request.
+- `host_worktree`: verify branch consent and inspect the host request. Reuse the matching
+  checkout or create the authorized worktree, then `attach-worktree`. Avoid duplicate creation.
+- `submit_stage`: after all waves are integrated, submit the overall implementation result
+  with `submit --result FILE`. Module receipts alone do not finish this stage.
 - `implement_task`: default autonomous execution completes related tasks together. If explicitly
   guided, complete the next planned task, run a real check and
-  record `checkpoint`. In autonomous mode complete related tasks together, then verify the module.
+  record `checkpoint`. Verify the finished module.
 - `submit_module` / `merge_wave`: follow [implementation](../implement/SKILL.md).
 - `inspect_execution`: inspect process state, logs and external effects. Reconcile an uncertain
   operation before retrying. Do not switch providers to evade a refusal or duplicate a side effect.
 - `repair_evidence`: reopen the identified affected stage, or synchronize an intentional config
   change. Preserve prior artifacts. Never edit state fields to declare them fresh.
-- `approval`: present the existing concrete artifact and obtain the required actual decision,
-  respecting authorization already supplied. Record it with `approve`.
+- `approval`: use the existing decision or request the missing consent. For `scope=branch`
+  follow the returned `authorize-branch` command with the approved scope. For a stage
+  decision, present the concrete artifact and record actual consent with `approve`.
 - `diagnose`: inspect failures and retry budget; revise the plan or reopen with a specific reason.
 - `finished`: report delivered artifacts, verification and material remaining limitations.
 

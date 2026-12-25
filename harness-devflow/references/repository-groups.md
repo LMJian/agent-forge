@@ -42,9 +42,11 @@ Record the passing integration receipt with `record-group-check`.
 
 Status reads both repositories live. `verified` requires all child tasks complete, current pins,
 matching dependency declarations and intact shared integration evidence. `awaiting_integration`
-means no shared check has been recorded; `in_progress` means a shared check exists but child work
-remains; `stale` identifies changed revisions, dirty trees, altered evidence or dependency mismatch.
-Changed pins require a new group ID and a new shared check; historical evidence is retained.
+means no shared check is recorded for the current integration stage. After reopening, record
+a fresh run for the same pins. The group retains older runs for audit and evaluates the current
+round independently. `in_progress` means a current shared check exists but child work remains.
+`stale` identifies changed revisions, dirty trees, altered evidence or dependency mismatch.
+Changed pins require a new group ID and a new shared check.
 
 Shared integration assertions must verify the actual deployed versions when testing a lane or
 remote environment, and separately establish report success, persistence/deduplication and

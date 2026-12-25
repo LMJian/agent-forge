@@ -5,7 +5,7 @@ description: "Execute module tasks and record verification for the implementatio
 
 # Module implementation
 
-Read [the runtime contract](../flow/references/runtime.md). Run `next` and read the current task,
+Use the relevant [runtime sections](../flow/references/runtime.md). Run `next` and read the current task,
 acceptance, check commands and upstream artifacts. Use the returned working directory; workflow
 commands always point to the owning repository and task ID.
 
@@ -47,7 +47,9 @@ A blocked scan is a decision/coverage gap, not a failed test to bypass.
 4. In **autonomous** mode, related tasks may be implemented together. Checkpoints remain
    available; final task coverage and module checks are still required.
 5. Inspect `verify-plan --module MODULE`, then run `verify --module MODULE` for the final code.
-   The critical path runs first; unchanged deterministic checks may reuse their real receipts.
+   Run the critical path first. For deterministic local checks with declared inputs and validity,
+   honor configured `reuse.across_stages`. Use `--fresh` when inputs are uncertain. Keep live
+   network and device verification fresh.
    For a local checkout target, implementation may remain uncommitted. For a remote target,
    commit the intended module changes before final verification to avoid invalidating the
    receipts immediately afterward. In worktree mode, commit module changes first so

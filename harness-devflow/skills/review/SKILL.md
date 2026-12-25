@@ -5,7 +5,9 @@ description: "Review changes for an active Harness task or an explicitly request
 
 # Code review and verification
 
-Read [the runtime contract](../flow/references/runtime.md) and [review criteria](../../references/review-criteria.md). Run `next` for the selected `review` stage on the owning branch containing all module merges.
+Run `next` for the selected `review` stage on the owning branch. For a read-only request,
+preserve the diff and report proposed fixes. Use the relevant [review criteria](../../references/review-criteria.md)
+and [runtime sections](../flow/references/runtime.md) for the returned action.
 
 Run review-scope for the full diff. For an existing MR start with --mr URL, or
 --target-ref for offline review. Apply [scope and CI checks](../../references/review-scope.md)
@@ -15,12 +17,12 @@ and title/description drift. Recheck related repositories after a contract chang
 For instrumentation alone use `start-review --observation` on direct entry. Compare with
 the base including disabled, failing and timed-out reporting. First ask which accepted
 outcome would fail if each added mechanism were removed. If the goal changed, reassess
-the whole diff and remove superseded code and tests before pursuing local fixes.
+the whole diff. Flag superseded code and tests, removing them only within authorized repair scope.
 
-Apply [design changes](../../references/design-changes.md): compare the actual diff with the
-accepted design, enumerate interface/storage deltas and verify approval for each material change.
-An unapproved delta blocks completion and delivery even if tests pass. Prepare a concrete proposal
-and obtain a decision; do not clear it by silently updating the design or adding the proposed fix.
+Compare the actual diff with the accepted design. For interface, storage or consequential
+flow changes, follow [design changes](../../references/design-changes.md) and verify approval for each delta.
+An unapproved delta blocks delivery even if tests pass. Report the missing decision. When
+asked to resolve it, prepare a concrete proposal and obtain approval before applying it.
 For `start-review`, preserve its review-only history and record the actual decision in the report.
 Run `design-check` on the whole actual diff, including generated/untracked files. Runtime completion
 rechecks contracts and approval even if `findings` is empty. Explain unsupported files and semantic
@@ -43,6 +45,9 @@ If the user asks to review existing changes and no task exists, configure actual
 and use `start-review --goal ... --base <explicit-baseline> --acceptance ...`.
 Read the returned `review_context` instead of requiring absent intake or plan reports.
 Do not create development-stage reports for work that happened outside this workflow.
+For a read-only review with unresolved blockers, first save the report
+with findings and reproduction evidence, then `fail review --reason "blocker and report path"`
+and report the findings. Do not submit a passing result or make unrequested repairs.
 
 Read `professional_method` from `next`. For `builtin`, perform the review below directly;
 do not prepare a second capability invocation or launch another host session. For a selected
@@ -55,7 +60,7 @@ evidence before finalizing; code changes after completion require reopening revi
 
 Read intake acceptance, planned verification and any selected design/scenario artifacts; review the diff from the recorded base SHA through HEAD and all relevant staged, unstaged and untracked changes. Light tasks use their compact approach and verification, without requiring missing design documents. Assess changed behavior and its necessary context; avoid unrelated historical cleanup. Cover correctness, security, concurrency, compatibility and operational risks as applicable. Record material coverage gaps honestly.
 
-For remote targets, inspect/fix the diff and commit only the intended changes before final
+For authorized delivery, inspect the diff, make agreed fixes and commit only intended changes before final
 verification and the review report. Follow `review_preparation` in the work packet. Local
 review may remain uncommitted. This ordering avoids finishing a review that the required
 delivery commit immediately invalidates.

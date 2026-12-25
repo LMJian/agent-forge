@@ -36,8 +36,8 @@ it for ordinary planning, coding or review, and a question about the workflow do
    workflow skills (\`intake\`, \`plan\`, \`implement\`, \`review\`, \`test-design\`,
    \`integration-test\`, \`delivery\`, \`monitor\`, \`release\`, \`knowledge\`, \`interfaces\`,
    \`design\`, \`design-audit\`) only when \`flow\` or the task asks for that stage.
-2. Resolve the plugin root from this skill's base directory: the base directory of every
-   registered skill is \`<plugin-root>/skills/<name>\`, so the plugin root is two levels up.
+2. This entry skill's resource base is the plugin root. Use it directly. Only the
+   skills loaded from \`skills/<name>/SKILL.md\` resolve the root two levels up.
 3. Run the runtime with \`python3 <plugin-root>/scripts/harness.py --repo <target-checkout> ...\`.
    It needs Python 3.10+ and Git; it does not need Codex or DeepSeek Harness APIs.
 4. Read [the DeepSeek Harness host mapping](references/dsh-host.md) before applying

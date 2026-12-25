@@ -22,12 +22,24 @@ def call(repo, *args, json_output=True):
     return json.loads(result.stdout) if json_output else result.stdout.strip()
 
 
+def pr_receipt(request, args, pr):
+    if pr["headRefOid"] != request["head"]:
+        raise ValueError("PR head does not match reviewed local HEAD; reconcile before continuing")
+    if pr.get("isCrossRepository") is not False:
+        raise ValueError("Cannot verify the reviewed branch for a fork or unknown source repository")
+    if pr.get("baseRefName") != args.base or pr.get("headRefName") != request["branch"]:
+        raise ValueError("PR target or source branch changed")
+    return {"schema_version": 1, "status": "pass", "summary": "PR exists for the reviewed branch",
+            "external_id": str(pr["number"]), "url": pr["url"], "head": pr["headRefOid"],
+            "repo": args.repo, "base": args.base, "branch": request["branch"]}
+
+
 def process(request, args):
     stage = request["stage"]
     if stage == "pr":
         if not args.base or not args.body_file or not args.title_file:
             raise ValueError("PR creation needs explicit --base, --title-file and --body-file")
-        fields = "number,url,headRefOid,isCrossRepository"
+        fields = "number,url,headRefOid,isCrossRepository,baseRefName,headRefName"
         prs = call(args.repo, "pr", "list", "--head", request["branch"], "--base", args.base,
                    "--state", "open", "--json", fields, "--limit", "100")
         if len(prs) > 1:
@@ -39,30 +51,39 @@ def process(request, args):
             body_path = Path(args.body_file).resolve()
             if not title or not body_path.read_text().strip():
                 raise ValueError("PR title and body must be concrete and nonempty")
-            url = call(args.repo, "pr", "create", "--head", request["branch"], "--base", args.base,
-                       "--title", title, "--body-file", str(body_path), json_output=False)
-            pr = call(args.repo, "pr", "view", url, "--json", fields)
-        if pr["headRefOid"] != request["head"]:
-            raise ValueError("PR head does not match reviewed local HEAD; reconcile before continuing")
-        if pr.get("isCrossRepository") is not False:
-            raise ValueError("Cannot verify the reviewed branch for a fork or unknown source repository")
-        return {"schema_version": 1, "status": "pass", "summary": "PR exists for the reviewed branch",
-                "external_id": str(pr["number"]), "url": pr["url"], "head": pr["headRefOid"]}
+            try:
+                url = call(args.repo, "pr", "create", "--head", request["branch"], "--base", args.base,
+                           "--title", title, "--body-file", str(body_path), json_output=False)
+                pr = call(args.repo, "pr", "view", url, "--json", fields)
+                return pr_receipt(request, args, pr)
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+                return {"schema_version": 1, "status": "unknown",
+                        "summary": f"PR creation or verification uncertain; inspect before retrying: {error}"}
+        return pr_receipt(request, args, pr)
     if stage != "monitor":
         raise ValueError("GitHub adapter supports only pr and monitor")
     prior = [r for r in request["prior_results"] if r and r.get("external_id") and r.get("url")]
     if not prior:
         raise ValueError("No recorded PR receipt; create or reconcile the PR first")
-    pr = call(args.repo, "pr", "view", prior[-1]["external_id"], "--json",
-              "number,url,state,headRefOid,reviewDecision,statusCheckRollup,comments,reviews")
-    if pr["url"] != prior[-1]["url"] or str(pr["number"]) != prior[-1]["external_id"]:
+    recorded = prior[-1]
+    if (recorded.get("repo") != args.repo or not recorded.get("base") or not recorded.get("branch")
+            or recorded["branch"] != request["branch"] or recorded.get("head") != request["head"]):
+        raise ValueError("Missing or inconsistent recorded PR scope; refresh the PR receipt")
+    pr = call(args.repo, "pr", "view", recorded["external_id"], "--json",
+              "number,url,state,headRefOid,baseRefName,headRefName,isCrossRepository,"
+              "reviewDecision,statusCheckRollup,comments,reviews")
+    if pr["url"] != recorded["url"] or str(pr["number"]) != recorded["external_id"]:
         raise ValueError("Observed PR does not match the recorded PR; check the target repository")
+    if (pr.get("isCrossRepository") is not False or pr.get("headRefName") != recorded["branch"]
+            or pr.get("baseRefName") != recorded["base"]):
+        raise ValueError("Recorded PR source or target changed; reconcile before continuing")
     state = pr["state"].lower()
     if pr["headRefOid"] != request["head"]:
         raise ValueError("Remote PR head changed; inspect and review the actual branch before proceeding")
     return {"schema_version": 1, "status": "pass" if state == "merged" else "pending",
             "summary": f"PR is {state}", "state": state, "external_id": str(pr["number"]),
-            "url": pr["url"], "head": pr["headRefOid"], "signals": pr}
+            "url": pr["url"], "head": pr["headRefOid"], "signals": pr,
+            "repo": args.repo, "base": recorded["base"], "branch": recorded["branch"]}
 
 
 def main():
@@ -73,7 +94,10 @@ def main():
     parser.add_argument("--body-file")
     args = parser.parse_args()
     request = json.loads(Path(os.environ["HARNESS_REQUEST"]).read_text())
-    print(json.dumps(process(request, args)))
+    response = process(request, args)
+    print(json.dumps(response))
+    if response["status"] == "unknown":
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -70,6 +70,23 @@ class RepositoryGroupTests(RepoCase):
         self.assertEqual(stale["status"], "stale")
         self.assertIn("Pinned revision", str(stale["problems"]))
 
+    def test_reopened_integration_supersedes_prior_epoch_but_still_checks_current_logs(self):
+        groups.link(self.root, str(self.manifest))
+        self.verify(self.other, "review")
+        self.verify(self.flow, "review")
+        first = self.verify(self.flow, "integration")
+        self.assertEqual(groups.record(self.root, "location", "service", first["id"])["status"], "verified")
+        self.flow.reopen("integration", "Refresh the environment on the same pinned commits")
+        self.assertNotEqual(groups.status(self.root, "location")["status"], "verified")
+        with self.assertRaisesRegex(HarnessError, "stale"):
+            groups.record(self.root, "location", "service", first["id"])
+        second = self.verify(self.flow, "integration")
+        status = groups.record(self.root, "location", "service", second["id"])
+        self.assertEqual(status["status"], "verified", status["problems"])
+        self.assertEqual([c["run_id"] for c in status["shared_checks"]], [second["id"]])
+        Path(second["stderr"]).write_text("changed latest evidence")
+        self.assertEqual(groups.status(self.root, "location")["status"], "stale")
+
     def test_preexisting_check_cannot_claim_it_tested_new_group(self):
         self.verify(self.other, "review")
         self.verify(self.flow, "review")

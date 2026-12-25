@@ -136,15 +136,18 @@ consumer's existing `.harness/project.json`, for example:
 ```
 
 These paths add coverage; they cannot exclude built-in Go/IDL/SQL checks. A declared file is
-conservatively compared as a whole contract. The report lists other changed files as `not_analyzed`;
-this is a coverage boundary, not proof that their behavior is unchanged. Review unsupported languages,
+compared as a whole contract. Only SQL and IDL use token normalization. Other declared files
+retain significant whitespace and URL text. A known standard-library operation such as
+`http.Header.Get` on a typed parameter is not route registration. Unknown receivers still
+need review. The report lists other changed files as `not_analyzed`. Review unsupported languages,
 indirect keys, read/write ownership and cost separately. Do not call a scan a complete design review.
 
 ### Approve a proposal before editing product code
 
 1. Prepare local JSON under the task artifacts directory. Its `files` map contains repository-relative
-   names and proposed full file contents, or `null` for deletion. This is disposable design input;
-   it does not modify the product checkout or require a new branch/worktree.
+   names and proposed full file contents, or `null` for deletion. Paths such as `./api//event.proto`
+   normalize to `api/event.proto`. Listing both in one proposal is an error. Preparing this input
+   does not modify the product checkout or require a new branch/worktree.
 2. Run `design-check --proposal PROPOSAL.json --output .harness/runs/TASK/artifacts/SCAN.json`.
    Exit 2 means detected unapproved changes or unknown coverage; retain the JSON report. Do not
    relax the check to obtain exit 0. Plain `design-check` scans the actual checkout.
@@ -152,9 +155,16 @@ indirect keys, read/write ownership and cost separately. Do not call a scan a co
    `details.design_changes` with `scan`, `reason`, `interfaces`, `storage`, `impact` and `verification`.
    `scan` is the report path; other fields explain the concrete design using the method above.
    Explicitly state unchanged interfaces/storage when applicable.
+   In the compact Codex route, put these fields and both artifacts on intake. The automatic
+   approval packet forwards them for the same validation as a separately submitted design.
+   Attached proposals and scans with contract changes require these fields even on a clean checkout.
 4. Submit through existing `design_approval`, wait for the actual user decision, then use existing
    `approve`. Approval binds to the exact detected changes and evidence, without a second ledger.
-   An unrelated helper edit needs no new approval; another field, key, TTL or route needs a decision.
+   An unrelated helper edit needs no new approval. Another field, key, TTL or route needs a decision.
+   A replacement packet supplies the complete intended contents for each affected file, including
+   any unchanged approved fields. It replaces older approvals for those files. To withdraw a proposed
+   addition include that file with `null`, or supply baseline contents to withdraw an edit. Unaffected
+   files retain their valid approvals. Superseded decisions remain available only as history.
 
 For `start-review`, attach the same `details.design_changes` to its review report, with
 `approval: {"actor": "user", "note": "quote the actual applicable user decision"}`. Obtain the real

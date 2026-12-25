@@ -1,9 +1,12 @@
 [project]
 name = "harness-devflow"
-version = "1.0.5+codex.20261119223840"
+version = "1.0.6"
 description = "Codex workflow with feasibility probes, acceptance evidence and automated verification"
 requires-python = ">=3.10"
 dependencies = []
+
+[project.optional-dependencies]
+test = ["PyYAML>=6,<7"]
 
 [tool.ruff]
 line-length = 100

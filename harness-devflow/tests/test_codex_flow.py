@@ -99,6 +99,43 @@ class CodexFlowTests(RepoCase):
         _, receipt = self.implement_module()
         return control, receipt
 
+    def test_replacing_runtime_preview_with_build_reopens_intake(self):
+        self.configure_preview()
+        self.details["scenarios"][0].update(check="preview", environment="Pushed preview")
+        self.flow.configure_flow({"target": "pushed", "integration_position": "after_push"}, "Preview required")
+        self.intake()
+        cfg = read_json(self.root / ".harness/project.json")
+        cfg["checks"]["preview"] = {"proof": "build", "argv": [sys.executable, "-c", "pass"]}
+        atomic_json(self.root / ".harness/project.json", cfg)
+        result = self.flow.sync_config("Preview was replaced by a build")
+        self.assertEqual(result["current_stage"], "intake")
+        with self.assertRaisesRegex(HarnessError, "check boundary"):
+            quality.validate_intake(self.flow, self.flow.load(), self.details, [str(self.artifact)])
+
+    def test_intake_packet_exposes_a_submit_ready_result_shape(self):
+        template = self.cli("next")["result_template"]
+        self.assertEqual(template["findings"], [])
+        self.assertNotIn("stage", template)
+        self.assertNotIn("schema_version", template)
+        template.update(status="pass", summary="Prove the expected value", artifacts=[str(self.artifact)])
+        self.details["engineering"] = engineering_assessment()
+        template["details"] = self.details
+        body = self.flow.directory / "artifacts/ready.json"
+        atomic_json(body, template)
+        self.assertEqual(self.cli("submit", "--result", str(body))["current_stage"], "plan")
+
+    def test_read_only_packets_share_one_worktree_snapshot_per_request(self):
+        self.implement()
+        for stage in ("review", "integration"):
+            self.cli("verify")
+            self.cli("submit", "--result", str(self.body(stage)))
+        for cmd in ("status", "next"):
+            with patch.object(vcs, "fingerprint", wraps=vcs.fingerprint) as observe:
+                self.assertEqual(self.cli(cmd)["status"], "complete")
+                self.assertEqual(observe.call_count, 1)
+        self.write("feature_core.py", "def value(): return 42\n")
+        self.assertEqual(self.cli("status")["status"], "stale")
+
     def test_default_is_short_codex_route_and_autonomous(self):
         cfg = default_config()
         flow = resolve_workflow(cfg)
@@ -114,6 +151,94 @@ class CodexFlowTests(RepoCase):
         packet = self.cli("next")
         self.assertNotIn("checkpoint", packet["action"]["instruction"])
         self.assertEqual(packet["verification_command"][-3:], ["verify", "--module", "core"])
+
+    def configure_preview(self):
+        import json
+        cfg = read_json(self.root / ".harness/project.json")
+        cfg["checks"]["preview"] = {
+            "argv": [sys.executable, "-c", "from pathlib import Path; assert Path('.harness/runs/ready').exists()"],
+            "proof": "runtime"}
+        cfg["stage_checks"]["integration"] = ["preview"]
+        response = json.dumps({"schema_version": 1, "status": "pass", "summary": "Local push simulation"})
+        cfg["adapters"] = {"push": {"effect": "external", "argv": [sys.executable, "-c", f"print({response!r})"]}}
+        atomic_json(self.root / ".harness/project.json", cfg)
+        self.commit("Configure separate checks")
+        self.flow.sync_config("Separate preview from local checks")
+
+    def test_failed_integration_cannot_be_skipped(self):
+        self.configure_preview()
+        self.implement()
+        self.cli("verify")
+        self.cli("submit", "--result", str(self.body("review")))
+        self.assertEqual(self.cli("verify", expected=1)["status"], "failed")
+        with self.assertRaisesRegex(HarnessError, "failed"):
+            self.flow.skip("integration", "Integration failed, environment unavailable")
+        with self.assertRaisesRegex(HarnessError, "reopen intake"):
+            self.flow.configure_flow({"stages": {"integration": False}}, "Service unavailable")
+        self.flow.reopen("integration", "Investigate the failure")
+        with self.assertRaisesRegex(HarnessError, "failed"):
+            self.flow.skip("integration", "Integration service still unavailable")
+        self.write(".harness/runs/ready", "preview restored")
+        self.assertEqual(self.cli("verify")["status"], "passed")
+        self.assertEqual(self.cli("submit", "--result", str(self.body("integration")))["status"], "complete")
+
+    def test_preview_is_required_after_push_and_after_reopen(self):
+        self.configure_preview()
+        self.details["scenarios"].append({**self.details["scenarios"][0], "id": "preview",
+                                           "check": "preview", "environment": "Pushed preview"})
+        with self.assertRaisesRegex(HarnessError, "review"):
+            quality.validate_intake(self.flow, self.flow.load(), self.details, [str(self.artifact)])
+        self.flow.configure_flow({"target": "pushed", "integration_position": "after_push"}, "Preview depends on push")
+        self.implement()
+        progress = self.cli("test-progress")
+        self.assertEqual(progress["pending"], 2)
+        self.assertEqual({case["id"]: case["required_by"] for case in progress["cases"]},
+                         {"value": "review", "preview": "integration"})
+        with self.assertRaisesRegex(HarnessError, "Acceptance incomplete"):
+            quality.closure(self.flow, self.flow.load(), stage="review")
+        self.cli("verify")
+        self.assertEqual(self.cli("submit", "--result", str(self.body("review")))["current_stage"], "push")
+        with self.assertRaisesRegex(HarnessError, "intake"):
+            self.flow.configure_flow({"stages": {"integration": False}}, "Remove preview")
+        self.cli("next")
+        receipt = runner.run(self.flow, "adapter", "push", authorization="Local test push simulation")
+        self.assertEqual(receipt["status"], "passed")
+        result = self.cli("submit", "--result", str(self.body("push", adapter_run=receipt["id"])))
+        self.assertEqual((result["current_stage"], result["test_progress"]["pending"]), ("integration", 1))
+        with self.assertRaisesRegex(HarnessError, "preview"):
+            self.flow.skip("integration", "Unavailable")
+        self.assertEqual(self.cli("verify", expected=1)["status"], "failed")
+        self.assertEqual(self.cli("status")["test_progress"]["failed"], 1)
+        self.write(".harness/runs/ready", "environment ready")
+        self.cli("verify")
+        first = self.flow.load()["runs"][-1]["id"]
+        self.assertEqual(self.cli("submit", "--result", str(self.body("integration")))["status"], "complete")
+        again = self.flow.reopen("integration", "Refresh preview on same pinned SHA")
+        self.assertEqual(again["stages"]["push"], "done")
+        self.assertEqual(again["test_progress"]["remaining"], 1)
+        with self.assertRaisesRegex(HarnessError, "integration"):
+            quality.record_body(self.flow, {"case": "preview", "status": "passed", "summary": "Old preview run",
+                                            "check": first, "artifacts": [str(self.artifact)]})
+        self.cli("verify")
+        self.assertEqual(self.cli("submit", "--result", str(self.body("integration2")))["status"], "complete")
+
+    def test_preview_only_contract_needs_fresh_commands_and_reopens_on_config_change(self):
+        self.configure_preview()
+        self.details["scenarios"][0].update(check="preview", environment="Pushed preview")
+        self.flow.configure_flow({"target": "pushed", "integration_position": "after_push"}, "Preview needs a push")
+        state = self.flow.load()
+        state["config"]["checks"]["preview"]["reuse"] = state["config"]["checks"]["unit"]["reuse"]
+        with self.assertRaisesRegex(HarnessError, "without reuse"):
+            quality.validate_intake(self.flow, state, self.details, [str(self.artifact)])
+        self.intake()
+        self.assertEqual(quality.closure(self.flow, self.flow.load(), stage="review"), [])
+        with self.assertRaisesRegex(HarnessError, "Acceptance incomplete"):
+            quality.closure(self.flow, self.flow.load(), stage="integration")
+        cfg = read_json(self.root / ".harness/project.json")
+        cfg["stage_checks"]["integration"] = []
+        atomic_json(self.root / ".harness/project.json", cfg)
+        result = self.flow.sync_config("Project changed how the preview is deployed")
+        self.assertEqual((result["current_stage"], result["stages"]["intake"]), ("intake", "pending"))
 
     def test_integration_retry_restores_command_case_after_review(self):
         self.cli("configure-flow", "--enable", "integration", "--reason", "Exercise a post-review check retry")
@@ -283,6 +408,11 @@ class CodexFlowTests(RepoCase):
         record_body(self.flow, {"case": "value", "status": "failed", "summary": "User observes incorrect public output",
                                "actor": "user", "authorization": "Fixture reports value is wrong", "artifacts": [str(self.artifact)]})
         self.assertEqual(self.cli("test-progress")["failed"], 1)
+        self.assertEqual(self.cli("next")["action"]["kind"], "repair_evidence")
+
+        with self.assertRaisesRegex(HarnessError, "intake"):
+            self.flow.configure_flow({"profile": "light"}, "Simplify future work")
+        self.assertEqual(self.cli("status")["test_progress"]["failed"], 1)
         self.assertEqual(self.cli("next")["action"]["kind"], "repair_evidence")
 
     def test_human_case_requires_reason_and_batch(self):

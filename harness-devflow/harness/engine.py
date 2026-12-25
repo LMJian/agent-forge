@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 from pathlib import Path
 import uuid
 
@@ -57,6 +58,61 @@ def human_gate(state: dict, stage: str, report: dict | None = None) -> bool:
     if stage == "knowledge":
         return state["workflow"]["knowledge_approval"] and (report or {}).get("details", {}).get("outcome") != "no_changes"
     return stage in {"design_approval", "release"}
+
+
+def unresolved_stage(state, stage):
+    """A retry can replace a command result. Starting a retry never clears a manual failure."""
+    entry = "review" if state["workflow"]["entry"] == "review" else "intake"
+    rounds = [state["stages"][stage]]
+    for change in reversed(state["history"]):
+        if entry in change["stages"]:
+            break
+        if stage in change["stages"]:
+            rounds.append(change["stages"][stage])
+    epochs = set()
+    for item in rounds:
+        if item["status"] == "done":
+            break
+        if item["status"] == "failed" or (item["status"] == "running" and item.get("reason")):
+            return True
+        epochs.add(item["epoch"])
+    latest = {(r["kind"], r["name"]): r["status"] for r in state["runs"]
+              if r["stage"] == stage and r["epoch"] in epochs}
+    return any(status in {"failed", "pending"} for status in latest.values())
+
+
+def approval_digest(state, stage, evidence):
+    upstream = stage_order(state)[:stage_order(state).index(stage)]
+    return digest({"config": state["config_hash"], "evidence": evidence,
+                   "upstream": [state["stages"][s].get("evidence") for s in upstream]})
+
+
+def release_target(report):
+    deployment = report["details"].get("deployment")
+    fields = ("target", "environment", "version")
+    require(isinstance(deployment, dict) and
+            all(isinstance(deployment.get(key), str) and deployment[key].strip() for key in fields),
+            "Missing release.details.deployment scope; reopen release and specify target, environment and version")
+    return {key: deployment[key] for key in fields}
+
+
+def release_decision(note, *, execute=False):
+    """Guard against obvious contradictions. Actual consent comes from the host."""
+    text = nonempty(note, "deployment authorization" if execute else "release decision").strip().casefold()
+    # A release packet may be approved while execution is still explicitly forbidden.
+    refusal = (r"不批准|不同意|拒绝|不授权|暂缓|未批准|不允许|不确认|[？?]|"
+               r"待(?:部署|发布|上线)?(?:审批|批准|确认|授权)|\b(?:awaiting|waiting for) (?:\w+ )?approval\b|"
+               r"\b(?:reject|deny|pending|decline|cancel)\b|\b(?:not|never|don't)\s+(?:approve|authorize|allow|release)")
+    if execute:
+        refusal += (r"|(?:禁止|不要|不能|不得|不许|不准|勿|别|不)[^，。；,;]*(?:部署|发布|上线|执行)"
+                    r"|\b(?:not|never|don't|no)\b[^,.;]*\b(?:deploy\w*|execute|publish|run|ship|roll out)\b")
+        text = re.sub(r"(?:发布|部署|上线)(?:方案|计划|材料|清单)", "", text)
+    else:
+        refusal += r"|(?:禁止|不要|不得|不能|不|勿|别)发布"
+    require(not re.search(refusal, text), "A refusal or pending decision cannot authorize release or deployment")
+    intent = (r"部署|执行|上线|发布|\b(?:deploy|execute|publish|run|ship|roll out)\b" if execute else
+              r"批准|同意|确认|授权|可以|\b(?:approve[ds]?|accept|authorize|yes|ok|go ahead)\b")
+    require(re.search(intent, text), "Record affirmative deployment execution or release readiness permission")
 
 
 def blank_stage() -> dict:
@@ -156,9 +212,8 @@ class Workflow:
             self.save(state, "start", workflow=workflow)
         return self.summary(state)
 
-    def stale(self, state: dict, *, recover_checks: bool = False) -> list[dict]:
+    def stale(self, state: dict, *, recover_checks: bool = False, code=None) -> list[dict]:
         problems = []
-        code = None
         active = current(state)
         retry_stage = active if recover_checks and active in {"review", "integration"} else None
         retry_names = state["config"]["stage_checks"].get(retry_stage, [])
@@ -182,7 +237,8 @@ class Workflow:
                                 retry_stage=retry_stage if receipt["name"] in retry_names else None))
                     from .quality import enabled, closure
                     if enabled(state):
-                        closure(self, state, finalized=True, retry_failures=retry_failures, retry_stage=retry_stage)
+                        closure(self, state, stage=stage, code=code, finalized=True,
+                                retry_failures=retry_failures, retry_stage=retry_stage)
             except (HarnessError, ValueError, KeyError) as error:
                 problems.append({"stage": stage, "reason": str(error)})
         return problems
@@ -191,17 +247,18 @@ class Workflow:
         problems = self.stale(state, recover_checks=recover_checks)
         require(not problems, f"Evidence is stale; reopen {problems[0]['stage'] if problems else ''}: {problems}")
 
-    def summary(self, state: dict) -> dict:
+    def summary(self, state: dict, *, code=None) -> dict:
         from .hosts import resolve
         stage = current(state)
-        problems = self.stale(state)
+        problems = self.stale(state, code=code)
         try:
             if state["config_hash"] != digest(self.config):
                 problems.append({"stage": "configuration", "reason": "Configuration changed; run sync-config with a reason"})
         except HarnessError as error:
             problems.append({"stage": "configuration", "reason": str(error)})
         from .quality import enabled, progress
-        return {"test_progress": progress(self, state) if enabled(state) else None,
+        return {"test_progress": progress(self, state, code=code) if enabled(state) else None,
+                **({"monitor": state["monitor"]} if state.get("monitor") else {}),
                 "task": self.task, "branch": state["branch"], "revision": state["revision"],
                 "workflow": state["workflow"],
                 "execution": resolve(state["config"]["host"], state["workflow"]["assistance"]),
@@ -286,16 +343,35 @@ class Workflow:
             found.add(receipt["name"])
         require(set(names) <= found, f"Missing required checks: {sorted(set(names) - found)}")
 
+    def approved_release(self, state):
+        release = state["stages"]["release"]
+        require(release["status"] == "done", "Release approval is required")
+        approved = release["approval"]
+        release_decision(approved["note"])
+        target = release_target(self.report_for(state, "release"))
+        require(approved.get("deployment") == target and
+                approved["digest"] == approval_digest(state, "release", release["evidence"]) and
+                release["head"] == vcs.head(self.root),
+                "Release scope changed or not pinned; reopen release before deployment")
+        return {"head": release["head"], "approval_digest": approved["digest"], "deployment": target}
+
     def adapter_receipt(self, state: dict, report: dict, stage: str) -> dict:
         run_id = report.get("adapter_run")
         receipt = next((r for r in state["runs"] if r["id"] == run_id), None)
         require(receipt and receipt["kind"] == "adapter" and receipt["name"] == stage and
                 receipt["epoch"] == state["stages"][stage]["epoch"] and receipt["status"] == "passed",
                 f"A successful {stage} adapter receipt is required")
+        latest = next(r for r in reversed(state["runs"]) if r["kind"] == "adapter" and
+                      r["name"] == stage and r["epoch"] == receipt["epoch"])
+        require(receipt["id"] == latest["id"],
+                f"Use the latest {stage} outcome; inspect and reconcile the remote before any retry")
         require(receipt["config_hash"] == state["execution_hash"] and
                 receipt["fingerprint"] == vcs.fingerprint(self.root), "Adapter receipt is stale")
         verify_snapshots(self.root, receipt["evidence"])
         response = receipt["response"]
+        if stage == "deploy":
+            require(receipt.get("release") == self.approved_release(state),
+                    "Deployment receipt does not match the approved release; reconcile the actual destination")
         if stage == "monitor":
             require(response.get("state") == "merged", "PR is not merged; keep monitoring or handle closure")
         return receipt
@@ -411,7 +487,7 @@ class Workflow:
                             "Accepted engineering budgets changed; reopen intake with the scope decision")
             from .quality import enabled, closure
             if enabled(state):
-                artifacts = [*artifacts, *closure(self, state)]
+                artifacts = [*artifacts, *closure(self, state, stage=stage)]
             artifacts = [*artifacts, *(e["path"] for r in state["runs"] if r["id"] in report["checks"] for e in r["evidence"])]
         elif stage in ADAPTER_STAGES:
             receipt = self.adapter_receipt(state, report, stage)
@@ -476,10 +552,7 @@ class Workflow:
                 from .engineering import budget_digest
                 item["engineering_budget_hash"] = budget_digest(state, report["details"]["engineering"])
             if request_approval:
-                item["approval_digest"] = digest({"config": state["config_hash"],
-                                                  "evidence": evidence,
-                                                  "upstream": [state["stages"][s].get("evidence")
-                                                               for s in stage_order(state)[:stage_order(state).index(stage)]]})
+                item["approval_digest"] = approval_digest(state, stage, evidence)
             else:
                 item["ended_at"] = now()
             if report.get("_contract_approval"):
@@ -510,13 +583,19 @@ class Workflow:
             require(stage in GATES and current(state) == stage, "No such current approval gate")
             item = state["stages"][stage]
             require(item["status"] == "waiting_human", "Submit concrete evidence before approval")
+            if stage == "release":
+                release_decision(note)
+                require(item["approval_digest"] == approval_digest(state, stage, item["evidence"]),
+                        "Release inputs changed; reopen release before approval")
             verify_snapshots(self.root, item["evidence"])
-            self.validate_report(state, stage, item["report"])
+            report, _ = self.validate_report(state, stage, item["report"])
             if stage in CODE_BOUND:
                 require(item["fingerprint"] == vcs.fingerprint(self.root), "Code changed while awaiting approval")
             item.update(status="done", ended_at=now(),
                         approval={"actor": actor, "note": note, "at": now(),
                                   "digest": item["approval_digest"]})
+            if stage == "release":
+                item["approval"]["deployment"] = release_target(report)
             if stage == "knowledge" and self.report_for(state, stage)["details"]["outcome"] == "draft":
                 from .knowledge import archive
                 item["knowledge_archive"] = archive(self, item, self.report_for(state, stage))
@@ -531,6 +610,11 @@ class Workflow:
             require(stage in OPTIONAL and current(state) == stage, "This stage cannot be skipped")
             require(state["stages"][stage]["status"] != "waiting_human", "Resolve the pending approval first")
             require(not any(r["status"] in {"running", "unresolved"} for r in state["runs"]), "A command is still running")
+            require(not unresolved_stage(state, stage),
+                    "Resolve failed or pending work before skipping a stage")
+            if stage == "integration":
+                from .quality import preview_cases
+                require(not preview_cases(self, state), "Required preview acceptance cannot be skipped")
             state["stages"][stage].update(status="skipped", reason=reason, ended_at=now())
             self.save(state, "skip", stage=stage, reason=reason)
             return self.summary(state)
@@ -599,13 +683,13 @@ class Workflow:
             # Committing changed project configuration changes HEAD and invalidates code evidence.
             affected.update(item["stage"] for item in self.stale(state) if item["stage"] in CODE_BOUND)
             workflow = resolve_workflow(config, state["workflow_overrides"])
-            self.apply_policy(state, workflow, reason, affected)
+            self.apply_policy(state, workflow, reason, affected, config=config)
             self.assert_sole_active(state)
             state.update(config=config, config_hash=digest(config), execution_hash=execution_hash(config))
             self.save(state, "sync_config", reason=reason)
             return self.summary(state)
 
-    def apply_policy(self, state: dict, workflow: dict, reason: str, affected: set | None = None) -> None:
+    def apply_policy(self, state: dict, workflow: dict, reason: str, affected: set | None = None, *, config=None) -> None:
         require(not any(r["status"] in {"running", "unresolved"} for r in state["runs"]),
                 "A command is in flight; inspect it before changing workflow configuration")
         old = state["workflow"]
@@ -614,6 +698,19 @@ class Workflow:
         require(old["assistance"] == workflow["assistance"] or not state["modules"],
                 "Choose assistance before implementation planning; an active task cannot weaken its checkpoints")
         changed = set(affected or ())
+        for stage in OPTIONAL:
+            if old["enabled"][stage] and not workflow["enabled"][stage] and unresolved_stage(state, stage):
+                entry = "review" if old["entry"] == "review" else "intake"
+                require(config is not None,
+                        f"To remove failed or pending {stage}, reopen {entry} with the scope decision")
+                changed.add(entry)
+        if old["profile"] == "codex" and state["stages"]["intake"]["status"] == "done":
+            from .quality import command_bindings
+            proposed = {**state, "workflow": workflow, "config": config or state["config"]}
+            if workflow["profile"] != "codex" or command_bindings(self, state) != command_bindings(self, proposed):
+                # sync-config must also allow recovery when the project file already changed.
+                require(config is not None, "Changing accepted Codex requirements requires reopening intake with a scope decision")
+                changed.add("intake")
         if old["profile"] != "codex" and workflow["profile"] == "codex":
             changed.add("intake")  # The new route requires a feasibility/test/task packet.
         changed.update(s for s in STAGES if old["enabled"][s] != workflow["enabled"][s])

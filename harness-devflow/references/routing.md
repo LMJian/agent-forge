@@ -9,11 +9,10 @@
 4. A provider-specific tool or professional skill may assist the current owner without taking
    over its state machine. Select only the needed capability, not a second complete workflow.
 5. Multiple installed copies do not imply multiple executions. Compare marketplace, version and
-   actual configured paths. Keep only one default workflow plugin enabled when automatic
-   routing is ambiguous; preserve other installations and configuration backups for rollback.
+   actual configured paths. Choose one task owner without changing host settings.
+   Preserve other installations and configuration backups for rollback.
 
 For Codex, plugin enable/disable is host configuration, not a rule to duplicate in every Skill
-or the user's global AGENTS.md. Re-enable an alternate plugin when explicitly selected or
-needed for a task it owns. Never uninstall alternate plugins or delete task data merely to tidy
+or the user's global AGENTS.md. Change enabled plugins only on explicit request. Never uninstall alternate plugins or delete task data merely to tidy
 the skill catalog. Installation updates must be verified against the actual installed cache,
 and a new thread is the reliable boundary for loading updated discovery instructions.
