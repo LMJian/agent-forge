@@ -63,7 +63,8 @@ forms. Other text, punctuation and line endings are preserved. Ambiguous selecti
 a repeated location or a source symlink must fail without emitting a partial draft.
 `--check PATH` compares an existing candidate byte for byte. A matching draft cannot establish
 that the selected changes were authorized. Review the actual decision and affected roles.
-For a numeric follow-up, replay accepted name edits with `--at` and supply unsigned quantities
+For role changes, group the table, both diagrams and acceptance lines with `--role`. Account for unchanged uses with `--keep`. The low-level `--at` option checks individual sites only and cannot detect omitted roles.
+For a numeric follow-up, replay accepted name edits with `--role` and supply unsigned quantities
 via `--value`, keeping the original unit suffix and decimal places. Each other occurrence of the
 same literal must be covered by another `--value` or an explicit `--keep LINES OLD`. Confirm
 that preserved occurrences describe different settings. A fully classified but misassigned value

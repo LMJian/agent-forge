@@ -10,17 +10,23 @@ QUANTITY = re.compile(r"(?:0|[1-9][0-9]*)(\.[0-9]+)?([A-Za-z]*)")
 SITE = re.compile(r"([1-9][0-9]*)(?::([1-9][0-9]*))?")
 
 
-def patch(source, edits, *, values=(), keeps=()):
+def patch(source, edits, *, values=(), roles=(), keeps=()):
     """Select on original lines, then substitute right to left. All indices start at 1."""
     lines = source.splitlines(keepends=True)
     changes = {}
     tracked = {old for _, old, _ in values}
+    targets = {}
+    for _, old, new in roles:
+        if (not old[:1].isalpha() or not new[:1].isalpha() or
+                targets.setdefault(old, new) != new):
+            raise ValueError("--role needs a single target per original component")
+    tracked.update(targets)
     if any(old in tracked for _, old, _ in edits):
-        raise ValueError("use --value or --keep for all occurrences of a tracked quantity")
+        raise ValueError("use --role, --value or --keep for all tracked occurrences")
     if any(old not in tracked for _, old in keeps):
-        raise ValueError("--keep must refer to an original --value quantity")
+        raise ValueError("--keep must refer to an original --value or --role token")
     kept = [(sites, old, None) for sites, old in keeps]
-    for sites, old, new in [*edits, *values, *kept]:
+    for sites, old, new in [*edits, *roles, *values, *kept]:
         if new is None:
             new = old
         elif not TOKEN.fullmatch(old) or not TOKEN.fullmatch(new) or old == new:
@@ -54,8 +60,8 @@ def patch(source, edits, *, values=(), keeps=()):
                 if match.start() not in changes.get(index, {}) and len(missing) < 12:
                     missing.append(f"{token}@{index + 1}:{occurrences[token]}")
         if missing:
-            raise ValueError("未覆盖的数值@行号:出现次序（至多 12 处）" + ", ".join(missing)
-                             + "。同一设置的表格和验收值都用 --value，无关设置用 --keep 行号 原值")
+            raise ValueError("未覆盖的词@行号:出现次序（至多 12 处）" + ", ".join(missing)
+                             + "。核对表格、图和验收。角色用 --role，数值用 --value，其他用 --keep 行号 原词")
     for index, columns in changes.items():
         for start in sorted(columns, reverse=True):
             end, new = columns[start]
@@ -85,25 +91,25 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--lines", action="store_true", help="show the original with 1-based line numbers")
-    for flag, name in [("--at", "token"), ("--value", "same-unit quantity")]:
+    for flag, name in [("--at", "token"), ("--role", "component"), ("--value", "same-unit quantity")]:
         parser.add_argument(flag, nargs=3, action="append", default=[], metavar=("LINES", "OLD", "NEW"),
                             help=f"{name} at 1-based selections, e.g. 4,7:2")
     parser.add_argument("--keep", nargs=2, action="append", default=[], metavar=("LINES", "OLD"),
-                        help="preserve occurrences of an original --value quantity")
+                        help="preserve occurrences of an original --value or --role token")
     parser.add_argument("--check", type=Path, help="compare an existing draft instead of printing")
     args = parser.parse_args()
     try:
-        if args.lines and (args.at or args.value or args.keep or args.check):
+        if args.lines and (args.at or args.role or args.value or args.keep or args.check):
             parser.error("--lines must be used alone")
-        if not (args.lines or args.at or args.value):
-            parser.error("specify --lines, --at or --value")
+        if not (args.lines or args.at or args.role or args.value):
+            parser.error("specify --lines, --role, --at or --value")
         original = read_text(args.source)
         if args.lines:
             for number, row in enumerate(original.splitlines(), 1):
                 print(f"{number}\t{row}")
             return
         count = value_sites(args.value)
-        expected = patch(original, args.at, values=args.value, keeps=args.keep)
+        expected = patch(original, args.at, values=args.value, roles=args.role, keeps=args.keep)
         if args.check:
             if expected != read_text(args.check):
                 sys.exit("draft differs from permitted substitutions")

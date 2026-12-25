@@ -327,3 +327,26 @@ class FollowUpChecks(unittest.TestCase):
             patch(source, [("1:2", "8s", "4m")], values=edits)
         with self.assertRaises(ValueError):
             patch(source, [], keeps=[("1:1", "8s")])
+
+    def test_role_requires_the_acceptance_line_even_when_diagrams_are_correct(self):
+        patch = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"))["patch"]
+        draft = "| 写 | Store | 8s |\nAgent->>Store: put\nStore-->>Agent: ACK\nStore 写入。满 8s 重投。\nStore 查询。"
+        keep = [("5", "Store")]
+        with self.assertRaisesRegex(ValueError, "Store@4"):
+            patch(draft, [], roles=[("1,2,3", "Store", "Cache")], keeps=keep)
+        expected = draft.replace("Store", "Cache", 4).replace("8s", "2s")
+        self.assertEqual(expected, patch(draft, [], roles=[("1,2,3,4", "Store", "Cache")],
+                                         values=[("1,4", "8s", "2s")], keeps=keep))
+
+    def test_cli_omitted_or_conflicting_role_produces_no_draft(self):
+        helper = Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "spec.md"
+            p.write_text("Write Store\nRead Store\nStore must ACK.")
+            cmd = [sys.executable, "-B", helper, p, "--role", "1", "Store", "Cache"]
+            for extra in ([], ["--role", "2,3", "Store", "Gateway"], ["--at", "2,3", "Store", "Cache"]):
+                result = subprocess.run([*cmd, *extra], capture_output=True, timeout=10)
+                self.assertEqual((result.returncode, result.stdout), (2, b""))
+            done = subprocess.run([*cmd, "--keep", "2", "Store", "--role", "3", "Store", "Cache"],
+                                  capture_output=True, timeout=10, check=True)
+            self.assertEqual(done.stdout, b"Write Cache\nRead Store\nCache must ACK.")

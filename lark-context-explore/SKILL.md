@@ -1,6 +1,6 @@
 ---
 name: lark-context-explore
-description: "追溯飞书群、会议纪要与文档中的项目决策、分歧和进展，整理接手材料。Use for Lark/Feishu handovers and tracing what changed across chats, minutes or docs, including local exports. 单条消息概括、翻译、发消息、只改一篇文档交给对应能力。"
+description: "核对飞书评审评论、回复引用和正文是否一致，追溯群聊、纪要和文档里的决策与进度，整理交接。Use for Lark/Feishu handovers and reconciling comments, threads, minutes or docs, including local exports. 单条消息概括、翻译、发消息、只改一篇文档交给对应能力。"
 metadata:
   version: "1.5.1"
   upstream_version: "1.3.1"
