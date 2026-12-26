@@ -143,7 +143,8 @@
     "test_ownership.OwnershipTests.test_budgets_and_unsafe_roots_suppress_implicit_advice",
     "test_ownership.OwnershipTests.test_implicit_matrix_with_real_host_prefix",
     "test_ownership.OwnershipTests.test_reject_foreign_stale_aborted_complete_or_invalid_state",
-    "test_ownership.OwnershipTests.test_ambiguity_and_unreadable_siblings_do_not_guess"
+    "test_ownership.OwnershipTests.test_ambiguity_and_unreadable_siblings_do_not_guess",
+    "test_ownership.OwnershipTests.test_checkpoint_cues_need_both_saved_work_and_a_request"
   ],
   "readonly_inspect": [
     "test_readonly_inspect.ReadOnlyInspectTests.test_review_recovers_contract_without_diff_scope_or_untracked_files",

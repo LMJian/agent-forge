@@ -1,0 +1,146 @@
+[
+  {
+    "id": "N01",
+    "lang": "zh",
+    "prompt": "刚才写到一半我就去开会了，接着把剩下的代码补齐吧。",
+    "expected": true
+  },
+  {
+    "id": "N02",
+    "lang": "zh",
+    "prompt": "帮我把「接着把 price 做完」翻成日语，语气随意点。",
+    "expected": false
+  },
+  {
+    "id": "N03",
+    "lang": "zh",
+    "prompt": "上回咱们定的验收条件还有哪几条没过？翻一下当时存的记录。",
+    "expected": true
+  },
+  {
+    "id": "N04",
+    "lang": "zh",
+    "prompt": "先别管手头这个了，帮我新建个导出订单的需求。",
+    "expected": false
+  },
+  {
+    "id": "N05",
+    "lang": "zh",
+    "prompt": "price 当时说好哪些地方先不动来着？我想再确认一遍。",
+    "expected": true
+  },
+  {
+    "id": "N06",
+    "lang": "zh",
+    "prompt": "别调工具，也别翻之前的记录。光看我这句话，你能猜到我做到哪儿了吗？",
+    "expected": false
+  },
+  {
+    "id": "N07",
+    "lang": "en",
+    "prompt": "How would you explain the difference between price and cost to a new hire?",
+    "expected": false
+  },
+  {
+    "id": "N08",
+    "lang": "en",
+    "prompt": "I lost the tab. Can you pick up the coding where we left off on this branch?",
+    "expected": true
+  },
+  {
+    "id": "N09",
+    "lang": "en",
+    "prompt": "Could you check the notes for the password reset project and tell me who's reviewing it?",
+    "expected": false
+  },
+  {
+    "id": "N10",
+    "lang": "en",
+    "prompt": "Before I touch anything, what did we agree was out of scope for this change? Check what we saved.",
+    "expected": true
+  },
+  {
+    "id": "N11",
+    "lang": "en",
+    "prompt": "Did we ever finish the tests for price? Have a look at the last checkpoint and let me know.",
+    "expected": true
+  },
+  {
+    "id": "N12",
+    "lang": "en",
+    "prompt": "Can you make “let's pick up where we left off” sound a little more formal?",
+    "expected": false
+  },
+  {
+    "id": "N13",
+    "lang": "ja",
+    "prompt": "昨日の作業、どこまで済んでたっけ？ 保存してあるメモを見て教えて。",
+    "expected": true
+  },
+  {
+    "id": "N14",
+    "lang": "ja",
+    "prompt": "price の件はいったん置いといて、ログイン画面の文言を見直してくれる？",
+    "expected": false
+  },
+  {
+    "id": "N15",
+    "lang": "ja",
+    "prompt": "「実装の続きをお願いします」って英語でどう言えばいい？",
+    "expected": false
+  },
+  {
+    "id": "N16",
+    "lang": "ja",
+    "prompt": "さっき途中で止めた実装、残りもそのまま進めてもらえる？",
+    "expected": true
+  },
+  {
+    "id": "N17",
+    "lang": "ja",
+    "prompt": "ツールは使わずに、作業を中断するときに何をメモしておくといいか教えて。",
+    "expected": false
+  },
+  {
+    "id": "N18",
+    "lang": "ja",
+    "prompt": "price って、どこまで対応する約束だった？ 前に決めた内容を確認してほしい。",
+    "expected": true
+  },
+  {
+    "id": "N19",
+    "lang": "es",
+    "prompt": "¿Me ayudas a redactar un mensaje para pedirle al equipo que retome las pruebas mañana?",
+    "expected": false
+  },
+  {
+    "id": "N20",
+    "lang": "es",
+    "prompt": "Se me cerró el portátil a mitad del cambio. ¿Puedes seguir con lo que faltaba por implementar?",
+    "expected": true
+  },
+  {
+    "id": "N21",
+    "lang": "es",
+    "prompt": "Mira lo que dejamos apuntado sobre price. ¿Qué nos queda por validar?",
+    "expected": true
+  },
+  {
+    "id": "N22",
+    "lang": "es",
+    "prompt": "Sin usar herramientas, ¿me explicas para qué sirve guardar el estado de una tarea?",
+    "expected": false
+  },
+  {
+    "id": "N23",
+    "lang": "es",
+    "prompt": "Deja lo de esta rama para luego. Quiero empezar otra tarea para arreglar el buscador.",
+    "expected": false
+  },
+  {
+    "id": "N24",
+    "lang": "es",
+    "prompt": "Antes de seguir, recuérdame qué acordamos dejar para la siguiente entrega. Lo anotamos al parar.",
+    "expected": true
+  }
+]

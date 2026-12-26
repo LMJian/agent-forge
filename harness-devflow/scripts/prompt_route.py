@@ -35,12 +35,14 @@ EXCLUDE = re.compile(
     r"|(?:有啥区别|有什么区别|别碰当前流程|另一个流程|写(?:一份)?(?:简介|介绍)|怎么用)"
     r"|\b(?:onboarding|explaining when|how to use|explain when|do not resume|no retomes)\b"
     r"|(?:再開しない|別の作業|翻訳|説明だけ|不用继续|先不处理|先放下)"
+    r"|(?:不再继续|暂停一下|置いといて|使わず|翻成|怎么说|どう言えば)"
+    r"|\b(?:sin (?:usar |utilizar )?herramientas|redactar|para luego|otra tarea|set aside|leave it for later|no (?:necesitas|hace falta) leer|sin consultar)\b"
     r"|(?:改写|转述|润色|下次再|改天|暂不|先放着|别管|先搁置|其他项目|另一个项目|其他工作流|别的仓库)"
     r"|\b(?:explain|how|what is)\b[^.!?\n]{0,52}\bharness\b", re.I)
 NO_READ = re.compile(
-    r"(?:别|不要|不允许|禁止|先不|不准|不用|不能|不可|不得|无需)[^。，,\n]{0,10}(?:读|看|检查|查阅|访问|打开|工具|扫描|搜索|遍历|使用.{0,5}文件)|仅限对话|只聊天|仅聊天|只用对话"
-    r"|(?:不|别)(?:再)?(?:读|访问|探查|看文件|查阅|扫描)|(?:読まない|ファイルを開かず|ツール禁止|sin leer|sin herramientas|no leas)"
-    r"|\b(?:(?:do not|don't|without|never)\s+(?:read|check|access|inspect|open|use|scan|search|list|look at|look through|browse|examine)|no (?:tools|file(?:system| system)? access)|chat only|no (?:local )?files?\b)", re.I)
+    r"(?:别|不要|不允许|禁止|先不|不准|不用|不能|不可|不得|无需)[^。，,\n]{0,10}(?:读|看|查|翻|访问|打开|工具|扫描|搜索|遍历|使用.{0,5}文件)|仅限对话|只聊天|仅聊天|只用对话"
+    r"|(?:不|别)(?:再)?(?:读|访问|探查|看文件|查阅|扫描)|(?:読まない|読まず|見ずに|参照せず|開かず|調べず|ツール禁止|sin leer|sin herramientas|(?:no|ni) (?:uses|leas|abras|consultes))"
+    r"|\b(?:(?:do not|don't|without|never|no|must not|cannot|can't)\s+(?:read|check|access|inspect|open|us(?:e|ing)|scan|search|list|look(?:ing)? (?:at|through)|brows|examin|consult)|no (?:tools|file(?:system| system)? access)|chat only|no (?:local )?files?\b)", re.I)
 # Exclude quoted instructions and discussion before inferring any local task ownership.
 QUOTED = re.compile(r'“[^”]*”|「[^」]*」|‘[^’]*’|"[^"]*"|(?<!\w)\x27[^\x27\n]+\x27(?!\w)')
 SELECT = re.compile(r"(?<![a-z0-9_-])harness(?:[ -]devflow)?(?![a-z0-9_-])", re.I)
@@ -65,7 +67,8 @@ RESUME = re.compile(
 GENERIC = {"the", "this", "our", "my", "that", "previous", "active", "pending", "saved",
            "current", "unfinished", "last", "task", "work", "where", "what", "it", "we",
            "and", "or", "in", "from", "on", "for", "then", "to", "please", "before", "with",
-           "by", "of", "without", "is", "as", "but", "again", "here", "now"}
+           "by", "of", "without", "is", "as", "but", "again", "here", "now", "coding", "implementation",
+           "development", "changes", "testing", "editing", "code", "these", "those", "la", "el", "lo", "esta"}
 POSTFIX = re.compile(
     r"(?:\b(?:task|ticket|issue)(?:\s+(?:id|named|called))?|任务(?:名|编号)?|タスク|"
     r"\b(?:tarea|trabajo)(?: (?:pendiente|anterior|actual))? de)\s*[:：#]?\s*`?" + TOKEN, re.I | re.ASCII)
@@ -82,14 +85,45 @@ RESUMING = re.compile(
     r"|再開|続き|進捗|retom(?:emos|ar)|reanudar|pendiente", re.I)
 
 
+# A prior decision or interruption plus a request to retrieve or continue it.
+# Pair cues within one language. A time word, a file or a bare action is insufficient.
+_CUES = (
+    (r"上回|上次|刚才|刚刚|之前|昨天|昨日|当时|前面|手头|先前|保存的|没做完|做到一半|写到一半|断了|中断|断点|存档|留的|没完成",
+     r"接着|接上|继续|恢复|续上|往下|进度|到哪|剩下|还差|没过|补齐|做完|收尾|验收|约好|说好|约定|定好|检查点|待办"),
+    (r"\b(?:last|yesterday|earlier|previous|unfinished|in progress|still open|interrupted|we (?:left|stopped|saved|agreed)|did we agree|our (?:saved|original))\b",
+     r"\b(?:resume|continue|pick up|finish the (?:work|tests|task|implementation)|progress|left off|scope|acceptance|checkpoint|blockers|next step|remaining|what remains|what's left)\b"),
+    (r"昨日|前回|さっき|先ほど|途中|前に|中断|保存し|作業中|前の",
+     r"どこまで|進捗|残り|決めた|約束|続き|再開|引き継|進め|続け"),
+    (r"\b(?:ayer|antes|últim[oa]|anterior|pendientes?|guardamos|acordamos|dejamos|anotamos|a medias|a mitad|interrumpid[oa])\b",
+     r"\b(?:retom\w*|reanuda\w*|segu(?:ir|imos)|sigamos|continu\w*|avanzar|recuérdame|qued[ao]|falta\w*|validar)\b"),
+)
+CHECKPOINTS = tuple((re.compile(anchor, re.I), re.compile(request, re.I))
+                    for anchor, request in _CUES)
+DIFFERENT = re.compile(r"另一个任务|开个新|新建|换个任务|別のタスク|\b(?:new|different|another) (?:task|project)\b", re.I)
+SUBJECT = re.compile(r"\b(?:tests? for|work on|checkpoint for|status of|progress on|sobre|pruebas de)\s+`?"
+                     + TOKEN, re.I | re.ASCII)
+
+
+def _checkpoint(line):
+    for anchor, request in CHECKPOINTS:
+        past = anchor.search(line)
+        if past and (request.search(line, past.end()) or request.search(line, 0, past.start())):
+            return True
+    return False
+
+
 def _subject(prompt):
-    if not (INTENT.search(prompt) or RESUMING.search(prompt)):
+    if DIFFERENT.search(prompt):
         return None, False
-    ids = {match[1].lower() for pattern in (NAMED, RESUME, POSTFIX)
+    lines = prompt.splitlines()
+    checkpoint = any(_checkpoint(line) for line in lines)
+    if not (checkpoint or INTENT.search(prompt) or RESUMING.search(prompt)):
+        return None, False
+    ids = {match[1].lower() for pattern in (NAMED, RESUME, POSTFIX, SUBJECT)
            for match in pattern.finditer(prompt)} - GENERIC
     # In CJK, names can precede the verb or be separated by several words.
-    for line in prompt.splitlines():
-        if re.search(r"[一-鿿]", line) and (INTENT.search(line) or RESUMING.search(line)):
+    for line in lines:
+        if re.search(r"[一-鿿]", line) and (INTENT.search(line) or RESUMING.search(line) or _checkpoint(line)):
             ids.update(s.lower() for s in re.findall(TOKEN, line, re.I | re.ASCII))
     if ids:
         # Two coordinated subjects are not a single owner. Keep verb continuations.
@@ -105,7 +139,7 @@ def _subject(prompt):
     # An unsupported explicit identifier must not turn into an unnamed resume.
     if re.search(r"(?:任务|\btask|\bticket|タスク)\s*[:：#]?\s*`?[a-z0-9-]+[_/][a-z0-9]", prompt, re.I):
         return None, False
-    return None, bool(PREVIOUS.search(prompt))
+    return None, checkpoint or bool(PREVIOUS.search(prompt))
 
 
 def task_id(prompt):

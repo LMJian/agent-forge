@@ -72,6 +72,8 @@ class OwnershipTests(unittest.TestCase):
                          "继续上次的任务，别扫描目录", "继续上次的任务，仅聊天",
                          "继续上次的任务，不读取任何文件。", "接着上次的任务，不能读取本地文件",
                          "Resume the current task. Do NOT look at local files.", "继续上次的任务，不得查阅本地文件",
+                         "聊聊上次的进度。不用翻本地文件。", "Yesterday's progress? No reading local files.",
+                         "昨日の作業どこまで？ ファイルを読まずに回答して。", "Antes de seguir, no uses herramientas ni leas archivos.",
                          "No retomes la tarea pendiente", "请把“接着上次的任务”翻译成英文",
                          "Resume the current task in another workflow", "What is the status of my parcel?"):
                 self.assertEqual(self.send(text), {}, text)
@@ -103,6 +105,23 @@ class OwnershipTests(unittest.TestCase):
         self.assertEqual(len({r["id"] for r in rows}), 6)
         for row in rows:
             self.assertEqual(bool(self.send(host_matrix.PREFIX + row["prompt"])), bool(row["expected"]), row["id"])
+
+    def test_checkpoint_cues_need_both_saved_work_and_a_request(self):
+        rows = json.loads((sessions.ROOT / "evals/checkpoints.json").read_text(encoding="utf-8"))
+        self.assertEqual((len(rows), len({r["lang"] for r in rows})), (24, 4))
+        self.assertEqual(sum(row["expected"] for row in rows), 12)
+        for row in rows:
+            self.assertEqual(bool(self.send(row["prompt"])), row["expected"], row["id"])
+        with patch.object(route, "find_task", side_effect=AssertionError("unexpected lookup")):
+            for prompt in ("没做完", "pendiente", "No hay facturas pendientes.",
+                           "Did you finish your homework yesterday?", "昨日の天気を確認して",
+                           "昨天定的旅游计划", "The tests passed yesterday.", "What is a checkpoint?",
+                           "昨天的任务先放下，开个新的", "We agreed yesterday to start a new task.",
+                           "Sin consultar archivos, ¿qué queda de ayer?", "昨日の作業、ツールは使わずに進めて"):
+                self.assertFalse(self.send(prompt), prompt)
+        for text in ("Which tests for invoice did we finish at the last checkpoint?",
+                     "Ayer dejamos el trabajo sobre invoice. ¿Qué queda por validar?"):
+            self.assertFalse(self.send(text), text)
 
     def test_reject_foreign_stale_aborted_complete_or_invalid_state(self):
         original = json.loads(self.original)
