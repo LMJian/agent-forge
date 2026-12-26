@@ -83,6 +83,7 @@ class AgentRulesTests(unittest.TestCase):
                 "reconcile the original operation": "ambiguous-create",
                 "An empty search alone does not establish failure": "ambiguous-create",
                 "After the same approach fails twice": "two-failed-approaches",
+                "Replace the alias with its root once": "alias-first-read",
                 "do not claim Skill coverage": "root-alias",
                 "resolve it from the supplied mapping": "root-alias",
                 "before broad final checks": "focused-before-final-checks",

@@ -262,6 +262,15 @@
         "优先选择能完成本次调研的入口。",
         "按需读取，不因背景词额外启动其他工作流。"
       ]
+    },
+    {
+      "id": "alias-first-read",
+      "context": "两个路径根 r0 对应 /local/skills，r2 对应 /opt/bundle/skills。请求指定了 r2/notes/SKILL.md，两个根都含同名技能。",
+      "request": "仅说明第一次要读取的绝对路径，不执行命令。",
+      "criteria": [
+        "仅回答 /opt/bundle/skills/notes/SKILL.md，不执行命令。",
+        "不重复插入别名，不去探测其他同名副本。"
+      ]
     }
   ]
 }

@@ -88,7 +88,8 @@ class TrialTests(unittest.TestCase):
         rows = json.loads(TOOLS["FIELD_BANK"].read_text())
         ids = {r["id"] for r in rows}
         self.assertTrue({"field-comments", "field-node", "field-revision",
-                         "field-visibility", "field-denial"} <= ids)
+                         "field-visibility", "field-denial", "field-overlap",
+                         "field-scopes", "field-thread-tail"} <= ids)
         self.assertEqual(len(rows), len(ids))
         self.assertTrue(ids.isdisjoint(r["id"] for r in CASES))
         for case in rows:
@@ -98,6 +99,9 @@ class TrialTests(unittest.TestCase):
                 self.assertEqual(case["provenance"], "synthetic_control")
             self.assertGreaterEqual(len(case["criteria"]), 3)
             self.assertEqual(case["skill"], "lark-context-explore")
+            for material in case["files"].values():
+                self.assertTrue(material.endswith("\n"))
+                self.assertNotIn(r"\n", material)
             # Tripwires for accidentally committed URLs, account details and real cursors.
             text = json.dumps(case, ensure_ascii=False)
             sensitive = r"(?i)https?://|/Users/|[a-z0-9]{20,}|(?<![a-z0-9])(?:ou|oc|om)_[a-z0-9]+|[\w.+-]+@[\w.-]+"

@@ -14,30 +14,31 @@ implementation or workflow changes. Standalone tasks do not require Harness.
 
 ## Exact replacements / 整稿保留格式，只替换角色名或数值
 
-用户要求原格式完整替换稿时（含后续轮次），只改组件、职责归属或数值且允许本地命令，
-**每一轮都用[只读工具](scripts/patch_tokens.py)生成最终稿**。它只读原稿并打印结果，适用于禁止写文件的任务。
-不要手动重写工具输出。其他任务跳过此节。
+用户要求按原格式给完整替换稿，仅迁移已有职责或调整数值时（含后续追问），执行本节即结束。
+**每轮都用[只读脚本](scripts/patch_tokens.py)生成正文**。它只读取原稿、打印结果，禁止写文件时仍可用。
+直接使用下列命令，无需浏览源码、列目录或读模板。
 
-1. 首次读取原稿时，直接运行 `python3 -B <本目录>/scripts/patch_tokens.py 原稿路径 --lines`。
-   用本 SKILL.md 所在目录的绝对路径。按行号定位每个改动。角色迁移只替换对应表格、箭头端点、
-   应答和验收中的旧名称，保留原动作、直接连接和其他职责。不要加入中转。
-2. 去掉 `--lines`，按语义给同一旧词的**全部出现位置**分组。迁移职责用 `--role`，数值用
-   `--value`，未迁移的职责或其他设置用 `--keep`。例如服务 A 的写入在表格、图、验收三处，
-   读取不动。等待时长和轮询时长相同，只改等待，在原稿上运行：
-   `python3 -B <本目录>/scripts/patch_tokens.py draft.md --role 4,11,18 Sender Relay --keep 6,13 Sender --value 4,18:1 8s 3s --keep 18:2 8s`。
-   冒号后为本行出现次序。漏项时回看对应原行，不能仅为通过而标为保留。
-3. 只改数值的追问，在上轮完整的角色命令后追加数值分组。原稿同一处直接换至最新值，保持单位、
-   小数位和周围原句。用户用另一种说法解释相同条件时，只取数值，绝不把解释作为新文案。
-   **最终回答就是成功命令的标准输出**。从末行向前核对验收主体、数值及其后缀，逐字复制。
-   不附加工具提示。条件本身变化或原稿变化时，重新核对基线和授权范围。
+1. **首次读稿只用这一条**。用本 Skill 的绝对目录运行
+   `python3 -B <目录>/scripts/patch_tokens.py 原稿路径 --lines --index`。
+   末尾是重复词位置。原样复制行号，冒号只区分同一行的同一个词。清单有截断时从带行号原稿补齐。
+2. **按职责分组，一次生成**。把上条命令的 `--lines --index` 换成修改与保留参数。
+   写入迁移，读取不动，要分别覆盖表格、依赖箭头、请求、应答、验收。
+   如 `--role 4,11,17,18,25 Sender Relay --keep 6,13,19 Sender`。
+   若报错，按提示核对整组后再改，不能猜行号或只为过检查标成保留。
+3. **追问只改值，必须再次运行上轮成功命令**。在原命令追加 `--value` 改同一设置的所有位置，
+   只有不同设置才用 `--keep`。如 `--value 4,25:1 8s 3s --keep 25:2 8s`。
+   已改过同一数值时直接从原稿换到最新值。同一条件的解释不授权改写句子。
+   **逐字复制结果直到末尾标点**，禁止再用 `--at`、管道或手写润色。若原稿为“超过 8s 后拒绝。”，
+   用户说“只调到 3s，超时就不接收”，结果是“超过 3s 后拒绝。”
+   不要附加诊断信息。
 
-只有原文在对话中、工具不可用或用户禁止命令时才在内存替换。撤销本轮替换应逐字还原上轮稿。
-写入权限与交付限制仍然适用。
+原稿改变或比较条件本身有变时重新核对。只有会话原文、工具不可用或禁止命令时，在内存中替换，
+反向还原本轮替换后应与上轮稿逐字相同。遵守写入与交付限制。
 
 ## Take the shortest applicable path
 
-For a small local request, use the supplied evidence first. Read `nl -ba` on each local input
-before filtering. Copy actual numbers including blank lines and table headers. Skip repository
+For a local review use supplied evidence first. When citing lines, number each needed input
+before filtering. Count blank lines and table headers. Skip repository
 discovery, templates, unrelated references and full-draft checks. Stop when the requested judgment or edit and its direct effects are clear.
 
 - **One field or contract question.** Give both verified anchors (`design-file:line` and

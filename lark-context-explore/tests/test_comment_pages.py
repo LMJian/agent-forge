@@ -110,3 +110,64 @@ class CommentPages(LedgerFixture):
         self.run["calls"][0]["response_summary"]["comment_anchors"]["C1"] = ["R2"]
         errors, _ = check_files(self.root, self.run, self.evidence)
         self.assertTrue(any("comment_anchors" in e for e in errors), errors)
+
+    def test_overlapping_inline_and_reply_pages_only_count_distinct_anchors(self):
+        rows = [{"reply_id": f"R{i}"} for i in range(8)]
+        thread = {"comment_id": "C", "reply_list": {"replies": rows}}
+        first = self.page([thread], more="outer")
+        inline = self.page(rows[:1], params=query("A", "C"), replies=True, more="inner")
+        tail = self.page(rows[1:2], params=query("A", "C", page_token="inner"), replies=True,
+                         more="pending", inline=True)
+        self.assertFalse(self.complete_scan(first, inline, tail, first))
+        result = collection_coverage(self.run)
+        self.assertEqual(result["comment_observations"], {"distinct_records": 8, "repeated_records": 2})
+        self.assertEqual(result["gaps"], ["documents"])
+        whole = self.page(rows, params=query("A", "C"), replies=True)
+        self.assertTrue(self.complete_scan(whole))
+        self.assertEqual(collection_coverage(self.run)["comment_observations"],
+                         {"distinct_records": 8, "repeated_records": 0})
+        self.assertFalse(self.complete_scan(first, whole))
+        self.assertEqual(collection_coverage(self.run)["comment_observations"],
+                         {"distinct_records": 8, "repeated_records": 8})
+
+    def test_independent_file_and_card_do_not_merge_or_reveal_anchors(self):
+        first = self.page([card(), card("C2")])
+        second = self.page([card()], params=query("B"))
+        deleted = self.page([card(is_deleted=True)])
+        empty = self.page([], params=query("D", is_solved=False), inline=True)
+        self.assertTrue(self.complete_scan(first, second, deleted, empty))
+        self.assertEqual(collection_coverage(self.run)["comment_observations"],
+                         {"distinct_records": 3, "repeated_records": 0})
+        self.assertTrue(self.complete_scan(empty))
+        self.assertEqual(collection_coverage(self.run)["comment_observations"],
+                         {"distinct_records": 0, "repeated_records": 0})
+        self.run["coverage"]["documents"]["status"] = "skipped"
+        self.assertNotIn("comment_observations", collection_coverage(self.run))
+
+    def test_partial_overlap_stays_partial_and_scoped_to_execution_context(self):
+        a = self.page([card()])
+        b = self.page([card()])
+        self.run["calls"][-1]["context_key"] = "other"
+        self.run["coverage"] = {"documents": {"status": "partial", "call_ids": [a, b], "reason": "sample"}}
+        result = collection_coverage(self.run)
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["comment_observations"], {"distinct_records": 2, "repeated_records": 0})
+
+    def test_duplicate_cards_keep_every_visible_reply(self):
+        call = self.page([card(), card(reply="R2"), card()])
+        self.assertTrue(self.complete_scan(call))
+        self.assertEqual(collection_coverage(self.run)["comment_observations"],
+                         {"distinct_records": 2, "repeated_records": 1})
+        self.cite(call, reply="R2")
+
+    def test_partial_invalid_receipt_cannot_supply_a_count(self):
+        a = self.page([card()])
+        self.run["coverage"] = {"documents": {"status": "partial", "call_ids": [a], "reason": "sample"}}
+        original = self.run["calls"][0]
+        for patch in ({"context_key": None}, {"context_key": []}, {"response_summary": None},
+                      {"response_summary": {"comment_anchors": {"C1": "not a list"}}}):
+            with self.subTest(patch=patch):
+                self.run["calls"][0] = {**original, **patch}
+                result = collection_coverage(self.run)
+                self.assertFalse(result["complete"])
+                self.assertNotIn("comment_observations", result)

@@ -51,7 +51,9 @@ python3 <skill>/evals/check_first_delivery.py focused.md --focused
 python3 <skill>/evals/check_first_delivery.py first.md --follow-up second.md
 ```
 
-Keep the eight original per-turn surface checks. Grade `turn-2/preservation` separately. Undo
+Keep the eight original per-turn surface checks. Grade both preservation checks separately.
+For `turn-1/preservation`, compare against the original after just the authorized owner substitutions.
+This catches unrelated claims carried across both drafts. For `turn-2/preservation`, undo
 only the window edits and compare the entire response with the previous one, allowing a single
 terminal newline difference. The `value-only-neighbors` case protects the unrelated polling
 interval. The two neighboring settings begin at the same value.

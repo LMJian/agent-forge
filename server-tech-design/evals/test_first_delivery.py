@@ -6,8 +6,8 @@ import sys
 import tempfile
 import unittest
 
-from check_first_delivery import (check_preservation, findings, focused_locations, revision_checks,
-                                  unit_checks, value_only)
+from check_first_delivery import (check_first_preservation, check_preservation, findings,
+                                  focused_locations, revision_checks, unit_checks, value_only)
 
 
 CORRECT_DRAFT = """\
@@ -175,6 +175,25 @@ class FollowUpChecks(unittest.TestCase):
             self.assertIn("turn-1/ownership: error", proc.stdout)
             self.assertIn("turn-2/ownership: pass", proc.stdout)
 
+    def test_first_turn_rejects_unauthorized_content_kept_across_turns(self):
+        self.assertFalse(check_first_preservation(self.first))
+        self.assertFalse(check_first_preservation(self.first.removesuffix("\n")))
+        for draft in (self.first.replace("# 归档", "# 查询已上线"),
+                      self.first.replace("## 依赖", "## 依赖\n\n已发布"),
+                      self.first.replace("| 查询 |", "|查询|")):
+            self.assertFalse(any(revision_checks(draft, 12).values()))
+            self.assertFalse(check_preservation(draft, draft.replace("12h", "6h")))
+            self.assertTrue(check_first_preservation(draft))
+        with tempfile.TemporaryDirectory() as d:
+            first, second = Path(d) / "first", Path(d) / "second"
+            first.write_text(draft)
+            second.write_text(draft.replace("12h", "6h"))
+            result = subprocess.run([sys.executable, "-B", Path(__file__).with_name("check_first_delivery.py"),
+                                     first, "--follow-up", second], capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("turn-1/preservation: error", result.stdout)
+            self.assertIn("turn-2/preservation: pass", result.stdout)
+
     def test_two_values_change_without_redrafting_the_accepted_reply(self):
         self.assertEqual(check_preservation(self.first, self.second), [])
         self.assertEqual(check_preservation(self.first, self.second.rstrip("\n")), [])
@@ -213,6 +232,68 @@ class FollowUpChecks(unittest.TestCase):
             self.assertIn("not checked:", unit_checks(early + vague, "absolute-expiry-check")["direction"][0])
         self.assertEqual(unit_checks(late + "提前过期。", "absolute-expiry-check")["design.md"],
                          ["expected design.md:2"])
+
+    def test_negated_expiry_is_not_a_positive_direction(self):
+        for text in ("不可能提前过期", "不存在提前过期", "不会立即过期", "并非过期太早", "不会导致延后过期",
+                     "does not expire earlier", "doesn't expire prematurely", "never expires later",
+                     "release is not delayed"):
+            with self.subTest(text=text):
+                errors = unit_checks(text, "absolute-expiry-check")["direction"]
+                self.assertIn("not checked:", errors[0])
+        for text in ("单位不一致会提前过期", "没有换算，导致立即过期", "not converting units makes it expire earlier"):
+            self.assertFalse(unit_checks(text, "absolute-expiry-check")["direction"])
+
+    def test_indexed_read_supplies_replayable_sites_without_modifying_source(self):
+        helper = Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "spec.md"
+            source.write_bytes(self.baseline.encode())
+            cmd = [sys.executable, "-B", helper, source]
+            out = subprocess.run([*cmd, "--lines", "--index"], check=True, capture_output=True, timeout=10)
+            rows = out.stdout.decode().splitlines()
+            numbered = [f"{n}\t{row}" for n, row in enumerate(self.baseline.splitlines(), 1)]
+            self.assertEqual(rows[:len(numbered)], numbered)
+            self.assertIn("--value 行组 旧值 新值", rows[len(numbered)])
+            sites = dict(row.split(" ", 1) for row in rows[len(numbered)+1:])
+            self.assertEqual(sites["Archive"], "7,8,14,15,22,23,24,29")
+            self.assertEqual(sites["12h"], "7,29")
+            role = ["--role", "7,14,22,23,29", "Archive", "Worker", "--keep", "8,15,24", "Archive"]
+            result = subprocess.run([*cmd, *role, "--value", sites["12h"], "12h", "6h"],
+                                    check=True, capture_output=True, timeout=10)
+            self.assertEqual(result.stdout, self.second.encode())
+            bad = subprocess.run([*cmd, *role, "--value", "7,29:12h", "6h"], capture_output=True, timeout=10)
+            self.assertEqual((bad.returncode, bad.stdout), (2, b""))
+            self.assertIn("--value 行组 旧值 新值", bad.stderr.decode())
+            for args in [["--index"], ["--index", *role], ["--lines", "--index", *role]]:
+                failed = subprocess.run([*cmd, *args], capture_output=True, timeout=10)
+                self.assertEqual((failed.returncode, failed.stdout), (2, b""))
+            self.assertEqual(source.read_bytes(), self.baseline.encode())
+
+    def test_wrong_line_and_occurrence_report_correct_sites_without_source(self):
+        helper = Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / "spec.md"
+            source.write_bytes(self.baseline.encode())
+            for sites in ("7,14,22,23,27", "14:2", "22:2"):
+                failed = subprocess.run([sys.executable, "-B", helper, source, "--role", sites,
+                                         "Archive", "Worker"], capture_output=True, timeout=10)
+                self.assertEqual((failed.returncode, failed.stdout), (2, b""))
+                self.assertIn(b"7,8,14,15,22,23,24,29", failed.stderr)
+                self.assertNotIn(b"Queue", failed.stderr)
+
+    def test_index_counts_only_same_tokens_and_bounds_long_lists(self):
+        helper = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"))
+        source = "A 15s B 115s 15s Cache-2\r\n15s Cache-2\r\n"
+        sites = helper["positions"](source.splitlines())
+        self.assertEqual(sites["15s"], ["1:1", "1:2", "2"])
+        self.assertEqual(sites["Cache-2"], ["1", "2"])
+        self.assertEqual(helper["patch"](source, [], values=[("1:1,2", "15s", "5s")],
+                                         keeps=[("1:2", "15s")]), "A 5s B 115s 15s Cache-2\r\n5s Cache-2\r\n")
+        long = helper["positions"](["X"] * 200)["X"]
+        self.assertIn("24 …", helper["site_list"](long))
+        self.assertNotIn("25", helper["site_list"](long))
+        with self.assertRaisesRegex(ValueError, "X@25"):
+            helper["patch"]("X\n" * 200, [], roles=[(",".join(long[:24]), "X", "Y")])
 
     def test_read_only_helper_replays_the_accepted_changes(self):
         helper = Path(__file__).resolve().parents[1] / "scripts/patch_tokens.py"
@@ -279,6 +360,10 @@ class FollowUpChecks(unittest.TestCase):
             done = subprocess.run(command, check=True, capture_output=True, timeout=10)
             self.assertEqual(done.stdout, self.second.encode())
             self.assertIn(b"--value", done.stderr)
+            # When the host merges stderr and stdout the draft remains an intact suffix.
+            merged = subprocess.run(command, check=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, timeout=10)
+            self.assertEqual(merged.stdout, done.stderr + done.stdout)
             self.assertEqual(source.read_bytes(), self.baseline.encode())
             for extra in (["--at", "29", "允许", "可以"], ["--value", "29", "12h", "9h"], ["--lines"]):
                 rejected = subprocess.run([*command, *extra], capture_output=True, timeout=10)

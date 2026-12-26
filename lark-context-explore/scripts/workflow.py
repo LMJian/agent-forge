@@ -84,8 +84,9 @@ def comment_metadata(argv, page):
             pending.append([cid if isinstance(cid, str) else None, token if isinstance(token, str) else None])
         replies = response_value(item, "reply_list.replies")
         if isinstance(cid, str) and cid and not item.get("is_deleted") and isinstance(replies, list):
-            anchors[cid] = [row["reply_id"] for row in replies if isinstance(row, dict)
-                            and isinstance(row.get("reply_id"), str) and row["reply_id"] and not row.get("is_deleted")]
+            anchors.setdefault(cid, []).extend(
+                row["reply_id"] for row in replies if isinstance(row, dict)
+                and isinstance(row.get("reply_id"), str) and row["reply_id"] and not row.get("is_deleted"))
     return {"comment_anchors": anchors, "reply_cursors": pending}
 
 
@@ -324,6 +325,37 @@ def unfinished_pages(pages):
                for key, times in issued.items())
 
 
+def comment_observations(calls, ids):
+    """Count observed anchors, including opening posts. Never infer complete coverage."""
+    seen, repeats, observed = set(), 0, False
+    for key in dict.fromkeys(ids):
+        call = calls.get(key, {})
+        argv = call.get("argv", [])
+        if (call.get("outcome") != "success" or argv[1:4] not in (COMMENTS, REPLIES)
+                or not read_allowed(argv)):
+            continue
+        params = comment_params(argv)
+        context, summary = call.get("context_key"), call.get("response_summary")
+        if not isinstance(context, str) or not context.strip() or not isinstance(summary, dict):
+            return None
+        target = (context, params.get("file_type"), params["file_token"])
+        anchors = summary.get("comment_anchors")
+        if not isinstance(anchors, dict):
+            return None
+        observed = True
+        for card, replies in anchors.items():
+            if not isinstance(card, str) or not card or not isinstance(replies, list):
+                return None
+            for reply in replies:
+                if not isinstance(reply, str) or not reply:
+                    return None
+                record = (*target, card, reply)
+                repeats += int(record in seen)
+                seen.add(record)
+    if observed:
+        return {"distinct_records": len(seen), "repeated_records": repeats}
+
+
 def collection_coverage(run):
     calls = {c["id"]: c for c in run["calls"]}
     errors, missing, gaps = [], [], []
@@ -356,7 +388,13 @@ def collection_coverage(run):
             gaps.append(domain)
     if run.get("coverage_scope", "targeted") == "full":
         missing = sorted(DOMAINS - rows.keys())
-    return {"complete": not (errors or missing or gaps), "missing": missing, "gaps": gaps, "errors": errors}
+    result = {"complete": not (errors or missing or gaps), "missing": missing, "gaps": gaps, "errors": errors}
+    docs = rows.get("documents")
+    if isinstance(docs, dict) and docs.get("status") in ("examined", "partial"):
+        counts = comment_observations(calls, docs.get("call_ids", []))
+        if counts is not None:
+            result["comment_observations"] = counts
+    return result
 
 
 def apply_updates(run, evidence, data, *, root=None):

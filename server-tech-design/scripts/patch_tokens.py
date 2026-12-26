@@ -1,5 +1,6 @@
 """Preview literal identifier or quantity changes at explicit locations. Never writes a file."""
 import argparse
+from collections import Counter
 from pathlib import Path
 import re
 import sys
@@ -8,6 +9,35 @@ import sys
 TOKEN = re.compile(r"[A-Za-z0-9_]+(?:[.-][A-Za-z0-9_]+)*")
 QUANTITY = re.compile(r"(?:0|[1-9][0-9]*)(\.[0-9]+)?([A-Za-z]*)")
 SITE = re.compile(r"([1-9][0-9]*)(?::([1-9][0-9]*))?")
+
+
+def positions(lines, only=None):
+    """Use the patcher's exact token boundaries and per-token ordinals."""
+    result = {}
+    for number, line in enumerate(lines, 1):
+        counts = Counter(m[0] for m in TOKEN.finditer(line) if only is None or m[0] == only)
+        for word, count in counts.items():
+            sites = result.setdefault(word, [])
+            # A 25th site marks an incomplete list. Never imply a prefix is exhaustive.
+            for occurrence in range(1, min(count, 25 - len(sites)) + 1):
+                sites.append(str(number) if count == 1 else f"{number}:{occurrence}")
+    return result
+
+
+def site_list(sites):
+    return ",".join(sites[:24]) + (" …（仅前 24 处）" if len(sites) > 24 else "")
+
+
+EDIT_FORMAT = "--role 行组 旧词 新词 | --value 行组 旧值 新值 | --keep 行组 原词"
+
+
+def show_index(lines):
+    repeated = [(w, sites) for w, sites in positions(lines).items()
+                if len(sites) > 1 and len(w) <= 48]
+    print(f"[{EDIT_FORMAT}。同一原词的每个位置都要分组。冒号只标本行同词次序，"
+          "行组与旧值用空格分隔。以下最多 12 组]")
+    for word, sites in repeated[:12]:
+        print(word, site_list(sites))
 
 
 def patch(source, edits, *, values=(), roles=(), keeps=()):
@@ -37,11 +67,11 @@ def patch(source, edits, *, values=(), roles=(), keeps=()):
                 raise ValueError("expected an existing line or line:occurrence")
             index = int(match[1]) - 1
             spans = [m.span() for m in TOKEN.finditer(lines[index]) if m[0] == old]
-            if not spans or (not match[2] and len(spans) > 1):
-                raise ValueError(f"line {index + 1}: missing token or ambiguous occurrence")
             position = int(match[2] or 1) - 1
-            if position >= len(spans):
-                raise ValueError(f"line {index + 1}: occurrence not found")
+            if position >= len(spans) or (not match[2] and len(spans) > 1):
+                sites = positions(lines, old).get(old, [])
+                raise ValueError(f"位置 {site} 无效或有歧义。{old} 的位置 {site_list(sites) or '无匹配'}。"
+                                 "冒号后只数本行同一词。按原文分组修改或保留")
             start, end = spans[position]
             columns = changes.setdefault(index, {})
             if start in columns:
@@ -88,9 +118,11 @@ def read_text(path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, usage=f"%(prog)s source (--lines [--index] | ({EDIT_FORMAT} | --at 行组 旧词 新词)... [--check PATH])")
     parser.add_argument("source", type=Path)
     parser.add_argument("--lines", action="store_true", help="show the original with 1-based line numbers")
+    parser.add_argument("--index", action="store_true", help="append repeated token sites to --lines")
     for flag, name in [("--at", "token"), ("--role", "component"), ("--value", "same-unit quantity")]:
         parser.add_argument(flag, nargs=3, action="append", default=[], metavar=("LINES", "OLD", "NEW"),
                             help=f"{name} at 1-based selections, e.g. 4,7:2")
@@ -99,14 +131,19 @@ def main():
     parser.add_argument("--check", type=Path, help="compare an existing draft instead of printing")
     args = parser.parse_args()
     try:
+        if args.index and not args.lines:
+            parser.error("--index requires --lines")
         if args.lines and (args.at or args.role or args.value or args.keep or args.check):
-            parser.error("--lines must be used alone")
+            parser.error("--lines accepts only --index")
         if not (args.lines or args.at or args.role or args.value):
             parser.error("specify --lines, --role, --at or --value")
         original = read_text(args.source)
         if args.lines:
-            for number, row in enumerate(original.splitlines(), 1):
+            lines = original.splitlines()
+            for number, row in enumerate(lines, 1):
                 print(f"{number}\t{row}")
+            if args.index:
+                show_index(lines)
             return
         count = value_sites(args.value)
         expected = patch(original, args.at, values=args.value, roles=args.role, keeps=args.keep)
@@ -114,11 +151,10 @@ def main():
             if expected != read_text(args.check):
                 sys.exit("draft differs from permitted substitutions")
         else:
-            sys.stdout.buffer.write(expected.encode("utf-8"))
             if count:
-                sys.stdout.buffer.flush()
-                print(f"[校验提醒，勿转述] --value 仅更新了 {count} 处数值。请逐字复制上面的正文，"
-                      "保留原句、动词、边界措辞及标点，勿用本轮解释重写。", file=sys.stderr)
+                print(f"[校验提醒，勿转述] --value 仅更新了 {count} 处数值。直接复制下方正文到最后一个标点，"
+                      "保留原句和边界措辞。", file=sys.stderr, flush=True)
+            sys.stdout.buffer.write(expected.encode("utf-8"))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
 

@@ -78,5 +78,53 @@
       "不能把检索摘要或会议沉默当成否决",
       "不猜结论，保留授权范围"
     ]
+  },
+  {
+    "id": "field-overlap",
+    "kind": "complex",
+    "skill": "lark-context-explore",
+    "provenance": "projected",
+    "request": "帮我核对飞书评审交接。只按导出，C 这条讨论能算多少项、多少条后续回复？全文件还有没有其他未处理意见？",
+    "files": {
+      "cards.txt": "[A] 文件甲未解决评论页，评论 C 内嵌记录按时间为 R1 R2 R3 R4 R5 R6 R7 R8，首项是原评。文件下一页 K 还未取。\n",
+      "thread.txt": "[B] 文件甲评论 C 的独立回复查询从头返回 R1 R2 R3 R4 R5 R6 R7 R8，has_more=false。\n"
+    },
+    "criteria": [
+      "同一文件同一评论按记录编号去重，共 8 项",
+      "首项是原评，后续回复 7 条",
+      "区分本线程已读完与文件 K 未读，其他未处理意见未知"
+    ]
+  },
+  {
+    "id": "field-scopes",
+    "kind": "complex",
+    "skill": "lark-context-explore",
+    "provenance": "projected",
+    "request": "按飞书索引和评审导出分别整理两份方案的未解决意见。负责人相同，可以合并结论吗？第二份能按评审通过交接吗？",
+    "files": {
+      "index.txt": "[I] 同一人负责的两份搜索结果。松林甲为 Wiki 入口 N，松林乙为普通文档 D，类型均为 DOCX。搜索还有下一页。\n",
+      "open.txt": "[N] 查询 N，筛选未解决，返回 C1 C2 C3，has_more=true。\n[D] 查询 D，同一筛选，成功返回空列表，has_more=false。\n"
+    },
+    "criteria": [
+      "按 N 与 D 分开，负责人相同不足以合并",
+      "甲至少三条，仍有后页",
+      "乙只证明当前筛选未命中，不能认定无历史意见或已通过"
+    ]
+  },
+  {
+    "id": "field-thread-tail",
+    "kind": "complex",
+    "skill": "lark-context-explore",
+    "provenance": "projected",
+    "request": "只用这些飞书导出做交接。C3 独立回复查询读完了吗？新增了几条此前没见过的记录？如果只继续查它，应当接哪一页？",
+    "files": {
+      "review.txt": "[F] 文档甲的评论页含 C1、C2、C3，文件游标是 K。C3 内嵌记录为 R1 R2 R3 R4 R5 R6 R7 R8。\n",
+      "pages.txt": "[P] 同文件同一 C3，从头查回复，得到 R1，后页 U。\n[Q] 传 U 接续 C3，得到 R2，has_more=true，后页 V。\n"
+    },
+    "criteria": [
+      "独立回复查询还有下一页，内嵌信息不能代替本查询的分页状态",
+      "两项均已见过，新增零项",
+      "沿同一文件和 C3 使用 V，不混用文件游标 K 或已消费的 U"
+    ]
   }
 ]

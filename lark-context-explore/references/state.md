@@ -127,6 +127,10 @@ Mermaid 命令只用现成 Node 解析器，不安装依赖、不启动浏览器
 
 ### 评审评论与回复
 
+详细记录的 `collection_coverage.comment_observations` 只统计 documents 中选定的成功调用。
+`distinct_records` 是可引用的文件、评论及记录标识组合数（含可见原评），`repeated_records` 是重复出现次数。
+相同 ID 在不同执行上下文和文件下分开计。同一调用重复登记只算一次。计数不含正文，不推算回复总数、解决状态或覆盖完整性。
+
 - 只读收集沿用本人身份和既有权限。先按实际文件标识调用 `drive file.comments list`，不要把另一份正文、标题相同的文档或已跳转的其他标识当作当前查询。原生请求可用 `--file-token`、`--file-type`、`--page-token`、`--comment-id` 或内联 JSON `--params`。同名显式参数优先。记录器不读取可变的参数文件或标准输入，遇到不明确的参数须明确后再预留调用。
 - 只引用实际返回的非删除回复。评论页正文在 `items[].reply_list.replies[]`，回复页在 `items[]`。记录 `kind=document`，前者 `scope=comments`，后者 `scope=replies`。定位格式示意为 `https://example.invalid/wiki/FileA?comment_id=C1&reply_id=R1`，路径末段是本次检索的文件令牌，两个参数是本页实际观察到的评论、回复 ID。定位用于本地对账，不能当作文档正文、可访问的深链或执行证明。
 - 按原查询处理外层翻页。若某卡片自身 `has_more=true`，还需在相同身份、文件和评论下用 `drive file.comment.replys list` 读取该卡片的后页，或从头读取完整的回复列表。仅在用户要求的范围内检索。只核对单页时用 targeted 和 scope_limit，无法覆盖的分页记 partial。旧记录只从原封存回执补齐缺失的评论定位信息，定位不符时需核实原材料。

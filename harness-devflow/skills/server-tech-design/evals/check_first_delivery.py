@@ -157,9 +157,14 @@ def unit_checks(source, case):
     clauses = [line for line in re.split(r"[。；;!?\n]", text)
                if re.search(r"过期|失效|释放|解锁|到期|触发|expir|release|unlock", line)]
     seen = {name for name, pattern in directions.items() if any(re.search(pattern, c) for c in clauses)}
-    if len(seen) != 1 or any(re.search(
-            r"(?:并非|避免|没有|未|不(?:会|应|能|是)?)(?:提前|过早|延后|推迟|过晚)|\b(?:not|never)\b[^.]{0,30}\b(?:early|late)\b", c)
-            for c in clauses):
+    # Bind negation to direction or expiry, not to an unrelated unit mismatch.
+    negated = (
+        r"(?:(?:并非|避免|没有|未|不)(?:会|应|能|是|可能|存在|导致|造成|发生|出现|过期|失效|因此|被|判断){0,4}\s*"
+        r"|(?:\b(?:not|never|no)|n['’]t)\s+(?:(?:be|expire[sd]?|releas(?:e|ed)|unlock(?:ed)?|"
+        r"trigger(?:ed)?|too|any|much|an?|end up|result in)\s+){0,4})"
+    )
+    ambiguous = re.compile(negated + "(?:" + "|".join(directions.values()) + ")")
+    if len(seen) != 1 or any(ambiguous.search(c) for c in clauses):
         checks["direction"] = ["not checked: missing or ambiguous expiry direction"]
     elif expected not in seen:
         checks["direction"] = [f"wrong expiry direction, expected {expected}"]
@@ -215,6 +220,19 @@ def revision_checks(source, hours):
     return results
 
 
+def check_first_preservation(first):
+    """Only the five write and ACK ownership sites may change in the first draft."""
+    bank = json.loads(Path(__file__).with_name("cases.json").read_text(encoding="utf-8"))
+    row = next(c for c in bank["cases"] if c["id"] == "multi-turn-owner-and-cutoff")
+    expected = row["files"]["design.md"]
+    for site in ("写入 | Archive", "|写入| Archive", "Queue->>Archive", "Archive-->>Queue", "Archive 写入。"):
+        if expected.count(site) != 1:
+            return ["not checked: ambiguous first-turn fixture"]
+        expected = expected.replace(site, site.replace("Archive", "Worker"))
+    return ([] if first.removesuffix("\n") == expected.removesuffix("\n")
+            else ["content outside the approved ownership changes differs"])
+
+
 def check_preservation(first, second):
     """Limit a follow-up on the archive fixture to the two eligible duration tokens."""
     expected, count = re.subn(r"(去重窗口[ \t]*|(?<!\w)t=[ \t]*)12h", r"\g<1>6h", first.removesuffix("\n"))
@@ -245,6 +263,7 @@ def main():
         responses = [(source, 12), (args.follow_up.read_text(encoding="utf-8"), 6)]
         results = {f"turn-{turn}/{key}": issues for turn, (draft, hours) in enumerate(responses, 1)
                    for key, issues in revision_checks(draft, hours).items()}
+        results["turn-1/preservation"] = check_first_preservation(source)
         results["turn-2/preservation"] = check_preservation(source, responses[1][0])
     else:
         results = checks(source)
