@@ -1,6 +1,6 @@
 ---
 name: flow
-description: "Harness 首选入口。Start, resume or inspect a Harness task, even read-only. Read this before recon or edits. Skip general questions."
+description: "启动、恢复或查询具体 Harness 任务，含未给 ID 的续接。Resume saved work. Skip explanations, comparisons and unrelated questions."
 ---
 
 # Harness Devflow
@@ -10,7 +10,8 @@ description: "Harness 首选入口。Start, resume or inspect a Harness task, ev
 Use when selected, the project default or already owning this task. Respect
 [other owners](../../references/routing.md). Skip unrelated edits, writing and questions.
 
-Resolve `<root>` from this Skill’s installed location. Use
+Resolve `<root>` two levels above this Skill's directory (`skills/flow/`).
+The script is `../../scripts/harness.py` relative to that directory. Use
 `python3 <root>/scripts/harness.py --repo <checkout> [--task <id>] COMMAND`.
 Keep the model, permissions, current branch, edits and agreed endpoint. Follow project
 instructions and user limits on reads, GUI, delegation and external actions.
@@ -18,10 +19,13 @@ instructions and user limits on reads, GUI, delegation and external actions.
 ## Inspect only
 
 - New project → `doctor` without a task ID. Report missing setup and stop.
-- Existing task → `--task <id> status --brief` first. Check the saved goal against the
-  relevant code or diff. For more evidence use `status --packet`. Normal searches can omit
-  `.harness/runs/<id>/state.json`. Never guess a task ID or infer requirements from code alone.
-- Answer and stop. Even on resume, `next` writes state. Never execute preview actions.
+- Existing task → read `--task <id> status --brief` once. Without a named ID use
+  `status --brief` for the unique active task on this branch. Never guess an owner.
+- Start from the saved goal and acceptance, even when old code disagrees. For a
+  bounded question check only relevant code or changes against the saved base.
+  Report stale or missing evidence. Answer and stop without loading formal references
+  or rereading state. Use `status --packet` only for a specific missing input.
+- Even on resume, `next` writes state. Never execute preview actions.
 
 ## Authorized work
 

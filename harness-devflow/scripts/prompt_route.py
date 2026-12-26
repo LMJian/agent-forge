@@ -4,30 +4,50 @@ import json
 import re
 import sys
 
+# The hook runs under -ISB. Resolve only the packaged module, never consumer imports.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from harness import __version__
+from harness.ownership import find_task
+
 EVENT = "UserPromptSubmit"
-# Never interpolate the user's prompt, local paths or task data into developer context.
-ADVICE = ("If this is a Harness Devflow task, read the installed harness-devflow:flow SKILL.md "
-          "first unless a specific Harness stage already owns it. For a saved task use status "
-          "--brief to inspect it. Respect other owners and read-only scope. This hint grants no permission.")
+# Fixed text only. Never send prompt fragments, filenames, state contents or IDs to the host.
+ADVICE = ("Use the installed harness-devflow:flow Skill for Harness startup or resume. "
+          "Only for a bounded read-only question, use status --brief once for saved requirements, "
+          "consult harness-devflow:review as needed and skip formal checks and writes. "
+          "For authorized work follow the current packet. Respect permissions and other owners.")
+INSPECT = ("Read harness-devflow:flow first, then verify the saved goal before judging code. "
+           "The CLI is ../../scripts/harness.py relative to that Skill directory. "
+           "Only for a bounded read-only question, read once with ")
+LIMIT = (". Check the relevant diff against that agreement, not old behavior. "
+         "For inspection stop after answering. For authorized work follow the current packet. "
+         "This hint grants no permissions.")
+NAMED_ADVICE = ("The named task matches active Harness Devflow state in this checkout. " + INSPECT
+                + "--repo . --task <named-id> status --brief" + LIMIT)
+LOCAL_ADVICE = ("This branch has one active Harness Devflow task. " + INSPECT
+                + "--repo . status --brief. If its goal differs, stop and clarify" + LIMIT)
 EXCLUDE = re.compile(
     r"ai[-_]devflow|(?:skip|ignore|without|instead of|stop using|(?:do not|don't|never) "
     r"(?:use|start|resume|continue|run|pick up))\s+(?:the\s+)?harness"
     r"|(?:(?:别|不要|不用再|不)(?:再?用|走|启用|使用|启动)|不要(?:继续)?|跳过|忽略|没启用|未启用)\s*(?:这个|当前)?\s*harness"
     r"|(?:别|不要|暂停|先不)(?:继续|恢复|接着)(?!执行|推进|操作|写入)|(?:翻译|译成|文案|解释一下|什么是|概念上|只问|只想了解|原理是什么|如何使用)"
-    r"|\bcompare\s+(?:the\s+)?harness\b|\b(?:translate|summarize|test harness|python harness|harness for pytest|release notes|another workflow)\b"
+    r"|\bcompare\s+(?:the\s+)?harness\b|\b(?:translate|summarize|test harness|python harness|harness for pytest|release notes|another workflow|other workflow|in jira|another project)\b"
     r"|\b(?:reword|rewrite|paraphrase|example|another day|another time|not now|put off|postpone)\b"
-    r"|(?:改写|转述|润色|下次再|改天|暂不|先放着|别管|先搁置)"
+    r"|(?:有啥区别|有什么区别|别碰当前流程|另一个流程|写(?:一份)?(?:简介|介绍)|怎么用)"
+    r"|\b(?:onboarding|explaining when|how to use|explain when|do not resume|no retomes)\b"
+    r"|(?:再開しない|別の作業|翻訳|説明だけ|不用继续|先不处理|先放下)"
+    r"|(?:改写|转述|润色|下次再|改天|暂不|先放着|别管|先搁置|其他项目|另一个项目|其他工作流|别的仓库)"
     r"|\b(?:explain|how|what is)\b[^.!?\n]{0,52}\bharness\b", re.I)
 NO_READ = re.compile(
-    r"(?:别|不要|不允许|禁止|先不|不准|不用)[^。，,\n]{0,10}(?:读|查看|检查|访问|打开|工具)|仅限对话|只聊天"
-    r"|\b(?:(?:do not|don't|without|never)\s+(?:read|check|access|inspect|open|use)|no (?:tools|file access))", re.I)
+    r"(?:别|不要|不允许|禁止|先不|不准|不用|不能|不可|不得|无需)[^。，,\n]{0,10}(?:读|看|检查|查阅|访问|打开|工具|扫描|搜索|遍历|使用.{0,5}文件)|仅限对话|只聊天|仅聊天|只用对话"
+    r"|(?:不|别)(?:再)?(?:读|访问|探查|看文件|查阅|扫描)|(?:読まない|ファイルを開かず|ツール禁止|sin leer|sin herramientas|no leas)"
+    r"|\b(?:(?:do not|don't|without|never)\s+(?:read|check|access|inspect|open|use|scan|search|list|look at|look through|browse|examine)|no (?:tools|file(?:system| system)? access)|chat only|no (?:local )?files?\b)", re.I)
 # Exclude quoted instructions and discussion before inferring any local task ownership.
 QUOTED = re.compile(r'“[^”]*”|「[^」]*」|‘[^’]*’|"[^"]*"|(?<!\w)\x27[^\x27\n]+\x27(?!\w)')
 SELECT = re.compile(r"(?<![a-z0-9_-])harness(?:[ -]devflow)?(?![a-z0-9_-])", re.I)
 ACTION = re.compile(
     r"\b(?:use|using|start|begin|resume|continue|pick up|review|inspect|check|run|open|show|draft|status|task|workflow)\b"
     r"|用|按|走|开始|启动|接着|继续|恢复|推进|查看|核对|检查|审查|验收|任务|阶段", re.I)
-# Separate intent from the position of the task ID. Never enumerate possible owners on disk.
+# Separate intent from the position of the task ID. A named miss must never fall back to a different owner.
 INTENT = re.compile(
     r"接着|继续|恢复|续上|回到|切回|进度|状态|哪一步|到哪|停在|剩下|还[有差缺]|卡在|验收项|处理完|评审意见"
     r"|\b(?:resume|continue|pick up|back to|return to|reopen|progress|status|left off|still open|"
@@ -41,61 +61,93 @@ RESUME = re.compile(
     r"`?" + TOKEN, re.I | re.ASCII)
 
 
+# A subject may be separated from the verb. Do not treat a pronoun as an ID.
+GENERIC = {"the", "this", "our", "my", "that", "previous", "active", "pending", "saved",
+           "current", "unfinished", "last", "task", "work", "where", "what", "it", "we",
+           "and", "or", "in", "from", "on", "for", "then", "to", "please", "before", "with",
+           "by", "of", "without", "is", "as", "but", "again", "here", "now"}
+POSTFIX = re.compile(
+    r"(?:\b(?:task|ticket|issue)(?:\s+(?:id|named|called))?|任务(?:名|编号)?|タスク|"
+    r"\b(?:tarea|trabajo)(?: (?:pendiente|anterior|actual))? de)\s*[:：#]?\s*`?" + TOKEN, re.I | re.ASCII)
+PREVIOUS = re.compile(
+    r"(?:上次|刚才|手上|之前|当前|未完成|没做完|刚刚|已保存).{0,16}(?:任务|需求|这单|工作|验收|约定|改动|做到|停在)"
+    r"|(?:继续|接着|恢复|续上).{0,12}(?:这单|上次|当前任务|之前的|未完成的|刚才的)"
+    r"|\b(?:active|previous|ongoing|current|saved|unfinished|pending|last)\s+(?:task|work|review|ticket)\b"
+    r"|\b(?:where (?:did we leave off|we left off)|our acceptance criteria)\b"
+    r"|(?:前回|前の|途中の|保存した)(?:の)?(?:作業|タスク|要件)"
+    r"|\b(?:tarea|trabajo|revisión) (?:pendiente|anterior|actual)\b", re.I)
+RESUMING = re.compile(
+    r"上次停|做到哪|还差|约好的|对照|按约定|验收标准|上次的进度"
+    r"|\b(?:leave off|remind me|what remains|pick up|resume|continue)\b"
+    r"|再開|続き|進捗|retom(?:emos|ar)|reanudar|pendiente", re.I)
+
+
+def _subject(prompt):
+    if not (INTENT.search(prompt) or RESUMING.search(prompt)):
+        return None, False
+    ids = {match[1].lower() for pattern in (NAMED, RESUME, POSTFIX)
+           for match in pattern.finditer(prompt)} - GENERIC
+    # In CJK, names can precede the verb or be separated by several words.
+    for line in prompt.splitlines():
+        if re.search(r"[一-鿿]", line) and (INTENT.search(line) or RESUMING.search(line)):
+            ids.update(s.lower() for s in re.findall(TOKEN, line, re.I | re.ASCII))
+    if ids:
+        # Two coordinated subjects are not a single owner. Keep verb continuations.
+        if len(ids) != 1:
+            return None, False
+        name = ids.pop()
+        other = re.search(r"\b" + re.escape(name) + r"(?: task)?\s+(?:and|or)\s+" + TOKEN,
+                          prompt, re.I | re.ASCII)
+        if other and other[1].lower() not in {"check", "review", "work", "verify", "show", "tell", "run",
+                                            "give", "continue", "finish", "resume", "report", "inspect"}:
+            return None, False
+        return name, False
+    # An unsupported explicit identifier must not turn into an unnamed resume.
+    if re.search(r"(?:任务|\btask|\bticket|タスク)\s*[:：#]?\s*`?[a-z0-9-]+[_/][a-z0-9]", prompt, re.I):
+        return None, False
+    return None, bool(PREVIOUS.search(prompt))
+
+
 def task_id(prompt):
-    if not INTENT.search(prompt):
-        return None
-    # Prefer a named subject. Ambiguous requests require a decision by the host.
-    for pattern in (NAMED, RESUME):
-        ids = {m[1].lower() for m in pattern.finditer(prompt)}
-        if ids:
-            return ids.pop() if len(ids) == 1 else None
-    if re.search(r"[\u4e00-\u9fff]", prompt):
-        ids = {s.lower() for s in re.findall(TOKEN, prompt, re.I | re.ASCII)}
-        if len(ids) == 1:
-            return ids.pop()
-    return None
+    return _subject(prompt)[0]
 
 
 def owns_named_task(cwd, name):
-    if not isinstance(cwd, str) or not Path(cwd).is_absolute():
-        return False
-    root = Path(cwd)
-    if ".." in root.parts:
-        return False
-    path = root / ".harness/runs" / name / "state.json"
-    if path.resolve() != path or not path.is_file() or path.stat().st_size > 512 * 1024:
-        return False
-    with path.open("rb") as stream:
-        state = json.loads(stream.read(512 * 1024 + 1))
-    return (isinstance(state, dict) and state.get("schema_version") == 3 and
-            state.get("task") == name and state.get("repository") == str(root)
-            and state.get("aborted") is False and isinstance(state.get("stages"), dict)
-            and any(isinstance(item, dict) and item.get("status") in
-                    ("pending", "running", "waiting_human", "failed") for item in state["stages"].values()))
+    return find_task(cwd, name) == name
 
 
 def reply(event):
     if not isinstance(event, dict) or event.get("hook_event_name") != EVENT:
         return {}
     prompt = event.get("prompt")
-    if not isinstance(prompt, str) or len(prompt) > 8192 or EXCLUDE.search(prompt) or NO_READ.search(prompt):
+    if not isinstance(prompt, str) or len(prompt) > 8192:
         return {}
-    try:
-        prompt = QUOTED.sub(" ", prompt)
-        explicit = SELECT.search(prompt) and ACTION.search(prompt)
-        name = None if explicit else task_id(prompt)
-        if explicit or (name and owns_named_task(event.get("cwd"), name)):
-            return {"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": ADVICE}}
-    except (OSError, ValueError, RuntimeError):
-        pass
-    return {}
+    prompt = re.sub(r"(?<=\w)’(?=\w)", "'", prompt)
+    if EXCLUDE.search(prompt) or NO_READ.search(prompt):
+        return {}
+    # Removing a quoted name can turn a named request into an unrelated implicit resume.
+    if any(re.fullmatch(r"[a-zA-Z0-9_./-]+", m[0][1:-1].strip()) for m in QUOTED.finditer(prompt)):
+        return {}
+    prompt = QUOTED.sub(" ", prompt)
+    name, implicit = _subject(prompt)
+    explicit = SELECT.search(prompt) and ACTION.search(prompt)
+    cwd = event.get("cwd")
+    if explicit:
+        message = ADVICE
+    elif name and owns_named_task(cwd, name):
+        message = NAMED_ADVICE
+    elif implicit and find_task(cwd):
+        message = LOCAL_ADVICE
+    else:
+        return {}
+    return {"hookSpecificOutput": {"hookEventName": EVENT, "additionalContext": message}}
 
 
 if __name__ == "__main__":
     try:
         raw = sys.stdin.buffer.read(65537)
         # Keep a version marker in the trusted definition even on hosts that normalize paths.
-        version_ok = not sys.argv[1:] or sys.argv[1:] == ["--release", "1.5.0"]
+        version_ok = not sys.argv[1:] or sys.argv[1:] == ["--release", __version__]
         result = reply(json.loads(raw)) if version_ok and len(raw) <= 65536 else {}
     except (OSError, ValueError, RecursionError):
         result = {}

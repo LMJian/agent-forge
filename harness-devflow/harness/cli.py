@@ -133,7 +133,7 @@ def parser() -> argparse.ArgumentParser:
     collect.add_argument("--keyword", action="append", default=[])
     status = commands.add_parser("status", help="Inspect a task without advancing it")
     previews = status.add_mutually_exclusive_group()
-    previews.add_argument("--brief", action="store_true", help="Read goal, current action and blockers without advancing")
+    previews.add_argument("--brief", action="store_true", help="Read a named task or the unique active task on this branch without advancing")
     previews.add_argument("--packet", action="store_true", help="Preview the full current work packet without writing")
     commands.add_parser("next", help="Advance the task and return a packet (writes state)")
     for name in ("merge-wave", "gate"):
@@ -333,6 +333,11 @@ def execute(args: argparse.Namespace) -> dict:
         if args.command == "repositories-status":
             return groups.status(root, args.group)
         return groups.record(root, args.group, args.repository, args.run)
+    if args.command == "status" and args.brief and args.task is None:
+        from .ownership import find_task
+        name = find_task(root)
+        require(name, "No unique active task verified for this checkout. Specify --task <id>.")
+        return guidance.inspect(Workflow(root, name), brief=True, require_active=True)
     require(args.task, "--task is required for workflow commands")
     w = Workflow(root, args.task)
     cmd = args.command

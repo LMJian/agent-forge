@@ -18,20 +18,25 @@ def command(workflow, *args) -> list[str]:
             "--repo", str(workflow.root), "--task", workflow.task, *args]
 
 
-def packet(workflow, state: dict, summary: dict | None = None, *, with_context=True, code=None) -> dict:
+def packet(workflow, state: dict, summary: dict | None = None, *, with_context=True, code=None, brief=False) -> dict:
     # A single read under the task lock. Never retain a fingerprint across writes or requests.
-    code = code or vcs.fingerprint(workflow.root)
-    summary = workflow.summary(state, code=code) if summary is None else summary
     stage = current(state)
     current_runs = ([r for r in state["runs"] if r["stage"] == stage and r["epoch"] == state["stages"][stage]["epoch"]]
                     if stage else [])
     latest_runs = {}
     for run in reversed(current_runs):
         latest_runs.setdefault((run["kind"], run["name"], run.get("module")), run)
+    latest_checks = {name: run for (kind, name, module), run in latest_runs.items() if kind == "check" and module is None}
+    # Brief answers don't expose a code fingerprint. Only live receipt checks need
+    # it here. summary() independently validates all completed stages and cases.
+    if not brief or any(run["status"] == "passed" for run in latest_checks.values()):
+        code = code or vcs.fingerprint(workflow.root)
+    summary = workflow.summary(state, code=code) if summary is None else summary
     failed = [run for run in latest_runs.values() if run["status"] == "failed"
               and (run["kind"] != "check" or run["name"] in state["config"]["stage_checks"].get(
                   "review" if run.get("module") else stage, []))]
-    result = work_packet(workflow, state, summary, with_context=with_context, code=code, failed=failed)
+    with_context = with_context and not brief
+    result = work_packet(workflow, state, summary, with_context=with_context, code=code, failed=failed, brief=brief)
     if with_context:
         from .context import references, stage_documents
         result["references"] = stage_documents(state, result)
@@ -64,7 +69,6 @@ def packet(workflow, state: dict, summary: dict | None = None, *, with_context=T
         if item.get("report"):
             status = "historical" if upstream_stale else "pending_approval" if item["status"] == "waiting_human" else "current"
             evidence.append({"stage": name, "report": item["report"], "status": status})
-    latest_checks = {name: run for (kind, name, module), run in latest_runs.items() if kind == "check" and module is None}
     latest_analysis = [r for r in latest_checks.values() if "analysis" in r]
     names = state["config"]["stage_checks"].get(stage, [])
     invalid_checks = {}
@@ -102,6 +106,16 @@ def packet(workflow, state: dict, summary: dict | None = None, *, with_context=T
         blockers.extend(invalid_required[:5])
     elif action["kind"] != "finished" and next_command is None:
         next_command = command(workflow, "context")
+    if brief:
+        result["diagnostics"] = {"blockers": blockers}
+        preview = brief_preview(result)
+        preview.update(branch=state["branch"], repository=state["repository"])
+        if stage == "review" and not state.get("review_context"):
+            context = {"base_sha": state["base_sha"]}
+            if not summary["stale"] and not state["aborted"] and state["stages"]["intake"]["status"] == "done":
+                context["acceptance"] = workflow.report_for(state, "intake")["details"]["acceptance"]
+            preview["review_context"] = context
+        return preview
     result["diagnostics"] = {
         "stage": stage, "blockers": blockers, "evidence": evidence, "next_command": next_command,
         "recent_failures": [{"name": r["name"], "stage": r["stage"], "receipt": r["id"],
@@ -148,11 +162,12 @@ def intake_template(state):
     return {"status": "pass", "summary": "", "artifacts": [], "findings": [], "details": details}
 
 
-def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, code: str, failed: list) -> dict:
+def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, code: str | None, failed: list,
+                brief=False) -> dict:
     from .cli import skill_for
     stage = current(state)
     result = {"task": workflow.task, "goal": state["goal"], "repository": str(workflow.root),
-              "head": vcs.head(workflow.root), "fingerprint": code,
+              "head": None if brief else vcs.head(workflow.root), "fingerprint": code,
               "initial_dirty": state["initial_dirty"], "assistance": state["workflow"]["assistance"],
               "execution": resolve(state["config"]["host"], state["workflow"]["assistance"]),
               "status": summary["status"], "stage": stage, "inputs": [],
@@ -172,7 +187,8 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
         return result
     if summary["stale"]:
         result["action"] = {"kind": "repair_evidence", "problems": summary["stale"]}
-        if (stage in {"review", "integration"} and all(p["stage"] in {"review", "integration"} for p in summary["stale"])
+        if (not brief and stage in {"review", "integration"}
+                and all(p["stage"] in {"review", "integration"} for p in summary["stale"])
                 and not workflow.stale(state, recover_checks=True, code=code)):
             result["action"]["command"] = command(workflow, "verify", "--fresh")
         return result
@@ -190,7 +206,7 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
     result["checks"] = state["config"]["stage_checks"].get(stage, [])
     if stage == "intake" and state["workflow"]["profile"] == "codex" and with_context:
         result["result_template"] = intake_template(state)
-    if stage in {"intake", "review"}:
+    if not brief and stage in {"intake", "review"}:
         from .engineering import AREAS
         config = state["config"]
         names = config["stage_checks"].get("review", [])
@@ -217,7 +233,7 @@ def work_packet(workflow, state: dict, summary: dict, *, with_context: bool, cod
             result["mr"] = state["mr"]
     if stage in {"review", "integration"}:
         result["verification_command"] = command(workflow, "verify")
-    if stage == "review" and state["workflow"]["target"] != "local":
+    if not brief and stage == "review" and state["workflow"]["target"] != "local":
         result["review_preparation"] = {
             "commit_before_verification": True, "dirty": not vcs.clean(workflow.root),
             "instruction": "Inspect and fix the diff, then commit only the intended changes before final verification and the review report. A later commit invalidates that evidence."}
@@ -421,15 +437,17 @@ def brief_preview(data):
     return result
 
 
-def inspect(workflow, *, full_packet=False, brief=False) -> dict:
+def inspect(workflow, *, full_packet=False, brief=False, require_active=False) -> dict:
     def render(state):
+        if require_active:
+            require(not state["aborted"] and current(state), "Selected task is no longer active")
         if full_packet:
             return {**packet(workflow, state), "read_only": True}
+        if brief:
+            return packet(workflow, state, brief=True)
         code = vcs.fingerprint(workflow.root)
         summary = workflow.summary(state, code=code)
         data = packet(workflow, state, summary, with_context=False, code=code)
-        if brief:
-            return brief_preview(data)
         return {**summary, "diagnostics": data["diagnostics"], "action": data["action"]}
 
     return workflow.read_status(render)

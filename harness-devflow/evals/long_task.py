@@ -291,9 +291,14 @@ class Result(unittest.TestResult):
         self.passed = []
     def addSuccess(self, test):
         self.passed.append(test.id())
+    def addSubTest(self, test, subtest, err):
+        # Failures use subtest.id() with parameters. Require the same case to pass.
+        super().addSubTest(test, subtest, err)
+        if err is None:
+            self.passed.append(subtest.id())
 result = Result()
 unittest.defaultTestLoader.loadTestsFromNames(["test_public", "test_regression"]).run(result)
-print(json.dumps({"ok": result.wasSuccessful(), "passed": result.passed,
+print(json.dumps({"ok": result.wasSuccessful() and not result.skipped, "passed": result.passed,
                   "failed": [t.id() for t, _ in result.failures]}))
 '''
 

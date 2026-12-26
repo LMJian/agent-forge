@@ -55,6 +55,44 @@ class LongTaskTests(unittest.TestCase):
                 self.assertFalse(result["signatures_match"])
                 path.write_text(original)
 
+    def test_subtest_matches_the_same_parameterized_assertion(self):
+        root = self.sources()
+        (root / "test_regression.py").write_text(
+            "import unittest\n"
+            "from test_public import posix, win\n"
+            "class Regression(unittest.TestCase):\n"
+            "    def test_paths(self):\n"
+            "        for api in (win, posix):\n"
+            "            with self.subTest(api=api.__name__):\n"
+            "                self.assertEqual(api.splitext('a.tar.gz'), ('a.tar', '.gz'))\n")
+        result = lab.check_sources(root)
+        self.assertTrue(result["behavior_pass"])
+        self.assertEqual(result["regressions"], [
+            "test_regression.Regression.test_paths (api='ntpath')",
+            "test_regression.Regression.test_paths (api='posixpath')",
+        ])
+
+    def test_unmatched_errored_or_skipped_subtests_cannot_prove_a_fix(self):
+        root = self.sources()
+        for label, statement, ok in (
+            ("changed", "with self.subTest(fixed=fixed): self.assertTrue(fixed)", True),
+            ("error", "with self.subTest(case=1): self.assertEqual(1 / fixed, 1)", True),
+            ("skip", "with self.subTest(case=1): self.skipTest('skip') if fixed else self.fail()", False),
+        ):
+            with self.subTest(label=label):
+                (root / "test_regression.py").write_text(
+                    "import unittest\n"
+                    "from test_public import win\n"
+                    "class Regression(unittest.TestCase):\n"
+                    "    def test_paths(self):\n"
+                    "        fixed = win.splitext('a.tar.gz') == ('a.tar', '.gz')\n"
+                    f"        {statement}\n")
+                result = lab.check_sources(root)
+                self.assertEqual(result["matched"], 144)
+                self.assertEqual(result["tests_pass"], ok)
+                self.assertEqual(result["regressions"], [])
+                self.assertFalse(result["behavior_pass"])
+
     def test_marker_from_baseline_cannot_turn_a_failure_green(self):
         root = self.sources()
         (root / "test_regression.py").write_text(

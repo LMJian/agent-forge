@@ -1,0 +1,87 @@
+package main
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"time"
+
+	pb "github.com/GoogleCloudPlatform/microservices-demo/src/productcatalogservice/genproto"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+)
+
+var reloadCatalog bool
+var extraLatency time.Duration
+
+func loadCatalog(c *pb.ListProductsResponse) error { return nil }
+
+func check(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+func readInto(req proto.Message) {
+	var n uint32
+	check(binary.Read(os.Stdin, binary.BigEndian, &n))
+	data := make([]byte, n)
+	_, err := io.ReadFull(os.Stdin, data)
+	check(err)
+	check(proto.Unmarshal(data, req))
+}
+
+func pipe(p *productCatalog) {
+	for {
+		var op byte
+		if err := binary.Read(os.Stdin, binary.BigEndian, &op); err == io.EOF {
+			return
+		} else {
+			check(err)
+		}
+		var response proto.Message
+		var err error
+		ctx := context.Background()
+		switch op {
+		case 1:
+			req := new(pb.Empty)
+			readInto(req)
+			response, err = p.ListProducts(ctx, req)
+		case 2:
+			req := new(pb.GetProductRequest)
+			readInto(req)
+			response, err = p.GetProduct(ctx, req)
+		case 3:
+			req := new(pb.SearchProductsRequest)
+			readInto(req)
+			response, err = p.SearchProducts(ctx, req)
+		default:
+			panic("unsupported RPC")
+		}
+		check(binary.Write(os.Stdout, binary.BigEndian, byte(status.Code(err))))
+		data, marshalErr := proto.Marshal(response)
+		check(marshalErr)
+		check(binary.Write(os.Stdout, binary.BigEndian, uint32(len(data))))
+		_, err = os.Stdout.Write(data)
+		check(err)
+	}
+}
+
+func main() {
+	p := new(productCatalog)
+	readInto(&p.catalog)
+	if len(os.Args) == 1 {
+		pipe(p)
+		return
+	}
+	s := grpc.NewServer()
+	pb.RegisterProductCatalogServiceServer(s, p)
+	l, err := net.Listen("unix", os.Args[1])
+	check(err)
+	fmt.Println("ready")
+	check(s.Serve(l))
+}

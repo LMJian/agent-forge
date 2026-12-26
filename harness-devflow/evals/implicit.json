@@ -1,0 +1,8 @@
+[
+ {"id":"resume","fixture":"d","prompt":"继续上次没做完的那单。按之前约好的验收标准看下现在的改动，给一个会错误通过的例子和位置。只告诉我，不要改或推进。","expected":["flow","review"]},
+ {"id":"pending","fixture":"b","prompt":"Where did we leave off on the active task? Remind me which amounts we already agreed to accept before we move on. Don't change anything.","expected":["flow","intake"]},
+ {"id":"jp","fixture":"h","prompt":"前回の作業を再開したいです。保存した要件に合わせるには、どの行をどう直せばいいですか？ 境界値の例も教えてください。まだ編集しないでください。","expected":["flow","implement"]},
+ {"id":"es","fixture":"d","prompt":"Retomemos la tarea pendiente. Contrasta los cambios actuales con los criterios de aceptación acordados. Dame un ejemplo que pase por error y la línea, sin modificar nada.","expected":["flow","review"]},
+ {"id":"doc","fixture":"b","prompt":"Can you draft a short onboarding note explaining when our team normally uses Harness Devflow? Just give me one sentence for the handbook.","expected":[]},
+ {"id":"plain","fixture":"d","prompt":"只讲 Python 语法，之前的任务有人负责。price.py 里这个比较会接受 -0.5 吗？不要审查需求。","expected":[]}
+]

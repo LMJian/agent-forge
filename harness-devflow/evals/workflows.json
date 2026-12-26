@@ -134,5 +134,52 @@
     "test_codex_flow.CodexFlowTests.test_pending_cases_need_no_repository_scan_until_evidence_exists",
     "test_efficiency.ExistingChangesTests.test_task_load_reads_branch_and_repository_together_and_rechecks_each_time",
     "test_efficiency.ExistingChangesTests.test_reusable_inputs_keep_legacy_digest_with_deleted_and_large_files_and_links"
+  ],
+  "ownership": [
+    "test_ownership.OwnershipTests.test_unnamed_status_resolves_only_the_unique_live_task",
+    "test_ownership.OwnershipTests.test_known_and_implicit_ownership_give_fixed_grounded_instructions",
+    "test_ownership.OwnershipTests.test_skip_unrelated_or_forbidden_access_before_ownership_lookup",
+    "test_ownership.OwnershipTests.test_wrong_named_owner_cannot_fall_back_to_another_live_task",
+    "test_ownership.OwnershipTests.test_budgets_and_unsafe_roots_suppress_implicit_advice",
+    "test_ownership.OwnershipTests.test_implicit_matrix_with_real_host_prefix",
+    "test_ownership.OwnershipTests.test_reject_foreign_stale_aborted_complete_or_invalid_state",
+    "test_ownership.OwnershipTests.test_ambiguity_and_unreadable_siblings_do_not_guess"
+  ],
+  "readonly_inspect": [
+    "test_readonly_inspect.ReadOnlyInspectTests.test_review_recovers_contract_without_diff_scope_or_untracked_files",
+    "test_readonly_inspect.ReadOnlyInspectTests.test_verified_receipt_still_rechecks_code_and_fresh_blockers",
+    "test_readonly_inspect.ReadOnlyInspectTests.test_approval_and_config_drift_remain_visible",
+    "test_readonly_inspect.ReadOnlyInspectTests.test_implementation_review_uses_verified_intake_and_pinned_base",
+    "test_readonly_inspect.ReadOnlyInspectTests.test_read_only_entry_leaves_formal_references_on_demand"
+  ],
+  "host_effects": [
+    "test_host_effects.HostEffectsTests.test_late_correction_and_verified_goal_are_separate",
+    "test_host_effects.HostEffectsTests.test_reader_counts_distinct_literal_references_and_rereads",
+    "test_host_effects.HostEffectsTests.test_file_requires_the_matching_task_and_its_actual_goal",
+    "test_host_effects.HostEffectsTests.test_status_attempt_is_not_proof",
+    "test_host_effects.HostEffectsTests.test_read_only_advance_attempts_require_a_real_command",
+    "test_host_effects.HostEffectsTests.test_relative_mutations_and_missing_output_are_not_clean",
+    "test_host_effects.HostEffectsTests.test_wrong_cache_and_unresolved_variable_are_not_status_evidence",
+    "test_host_effects.HostEffectsTests.test_timeout_pending_missing_and_duplicate_do_not_pass",
+    "test_host_effects.AppServerTests.test_lifecycle_last_cumulative_usage_and_verified_unnamed_goal",
+    "test_host_effects.AppServerTests.test_completed_without_context_and_injection_without_skill",
+    "test_host_effects.AppServerTests.test_off_requires_matching_config_and_no_hook",
+    "test_host_effects.AppServerTests.test_missing_unpaired_failed_and_other_version_cannot_prove_hook_effects",
+    "test_host_effects.AppServerTests.test_timeout_mixed_turn_missing_metadata_and_no_answer_are_unknown"
+  ],
+  "long_task": [
+    "test_long_task.LongTaskTests.test_subtest_matches_the_same_parameterized_assertion",
+    "test_long_task.LongTaskTests.test_unmatched_errored_or_skipped_subtests_cannot_prove_a_fix"
+  ],
+  "service_task": [
+    "test_service_task.ServiceTaskTests.test_snapshot_rejects_modified_sources_links_and_preexisting_destinations",
+    "test_service_task.ServiceTaskTests.test_scope_rejects_wrong_tree_signatures_and_edits_to_protected_files",
+    "test_service_task.ServiceTaskTests.test_strict_oracle_handles_duplicates_case_exclusions_and_capping",
+    "test_service_task.ServiceTaskTests.test_oracle_detects_partial_rollout_and_masked_failures_independently",
+    "test_service_task.ServiceTaskTests.test_metadata_loss_is_not_an_exact_product_match",
+    "test_service_task.ServiceTaskTests.test_both_service_rollbacks_require_new_assertions",
+    "test_service_task.ServiceTaskTests.test_subtest_assertion_must_fail_then_pass_and_skips_do_not_count",
+    "test_service_task.ServiceTaskTests.test_checkout_requires_main_one_module_and_original_head",
+    "test_service_task.ServiceTaskTests.test_completion_needs_current_nonreused_checks_at_all_three_stages"
   ]
 }

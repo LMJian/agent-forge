@@ -45,7 +45,7 @@ def validate(root=ROOT):
     name, version = manifest["name"], manifest["version"]
     if manifest.get("skills") not in ("./skills/", "./skills") or not (root / "skills").is_dir():
         errors.append("Codex manifest must discover the packaged ./skills/ directory")
-    for entry in ("scripts/harness.py", "harness/cli.py", "harness/go_contracts.go", "dsh/index.js"):
+    for entry in ("scripts/harness.py", "harness/cli.py", "harness/ownership.py", "harness/go_contracts.go", "dsh/index.js"):
         path = root / entry
         if not path.is_file() or not path.stat().st_size or not path.resolve().is_relative_to(root.resolve()):
             errors.append(f"Missing or invalid runtime file: {entry}")
