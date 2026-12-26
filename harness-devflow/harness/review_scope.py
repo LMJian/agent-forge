@@ -292,7 +292,12 @@ def validate(workflow, state, report):
                     "Observation fields changed; reopen intake and recheck the full diff")
         else:
             validate_fields(details)
-    data = report.get("details", {}).get("scope_review", {})
+    details = report.get("details", {})
+    if scope["items"] and "review_scope" in details and "scope_review" not in details:
+        raise HarnessError("details.review_scope is the wrong field. Submit details.scope_review "
+                           "with the current review-scope id and one assessment per key in items. "
+                           "See references/review-scope.md.")
+    data = details.get("scope_review", {})
     require(isinstance(data, dict), "scope_review must be an object")
     if not scope["items"] and not data:
         return []

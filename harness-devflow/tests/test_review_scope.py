@@ -74,6 +74,11 @@ class ScopeTests(RepoCase):
         items = {key: decision for key in scope["items"]}
         items["acceptance:1"] = {"status": "deferred", "reason": "Callback decision remains open"}
         body = {"scope_review": {"id": scope["id"], "items": items}}
+        # The packet names the inventory review_scope. Submission contains the assessment.
+        reversed_key = self.submit({"review_scope": body["scope_review"]}, expected=2)["error"]
+        self.assertIn("details.review_scope", reversed_key)
+        self.assertIn("details.scope_review", reversed_key)
+        self.assertIn("items", reversed_key)
         warning = ["Callback decision remains open"]
         self.assertIn("missing from baseline", self.submit(body, warning, 2)["error"])
         # Remove the unsupported feature and sample; retain a real baseline regression.
