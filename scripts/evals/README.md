@@ -7,6 +7,24 @@
 3. 运行 `python3 -B scripts/evals/skill_trials.py observe l-transfer /path/to/trace.jsonl`。脚本只读，输出首个有效路径与文件头对应的技能名、是否内置、工具命令数、捕获字符数和宿主给出的用量。宿主缩短描述时单独标记 descriptions_shortened。非零退出需要查看原因。重试、多个路径混读或缺失文件头不会静默通过。这里无法判定宿主隐式注入或证明访问权限。
 4. 另按题目 criteria 逐条复核首次实际答案和动作。确认未声称发布、未串用不同 ID、旧稿和预发状态。保留部分通过和失败，不用路由结果替代正确率。小题看单次工具输出字符数与命令数，不能直接换算成费用或端到端耗时。
 
+## Skill 与插件评审
+
+`review_trials.json` 提供 5 道独立题，沿用上面的 `prepare` 和 `observe`。分别检查只读承诺（`rv-skill`）、插件交接（`rv-plugin`）、局部范围（`rv-scope`）、合规布局（`rv-clean`）和文字润色负例（`rv-skip`）。
+
+在每个独立测试目录保留目标版本的完整评审 Skill 和相邻 Skill，不向模型透露判据或期望入口。保留调用失败和重试原始记录。固定模型和推理档位，分别报告自然命中、相似负例误触发、命令数、输入、缓存输入和输出 Token。缓存输入是输入总数的子集。用量比较只对同组题目和同类环境有效。
+
+运行端保存 JSONL 后按题执行两次离线检查。
+
+```bash
+python3 -B scripts/evals/skill_trials.py observe rv-plugin /path/to/trace.jsonl
+python3 -B scripts/evals/review_grades.py rv-plugin /path/to/trace.jsonl
+```
+
+- `observe` 用读取路径、文件头和顺序确认入口，支持常见 shell 包装。已确认评审入口后，题内材料的独立读取不计为再次调用。命令不明、入口与材料无法分离、工具失败时需查原记录。只出现进度消息、缺失结尾的记录不算完成。
+- `review_grades.py` 不执行轨迹内容。它报告可确认的越界动作、来源、答案哈希和候选行号。退出 1 表示发现明确违规，2 表示不可判定，0 表示证据已提取。对照题库 `criteria` 复核语义、漏报和误报，特别检查隐藏清单与局部搜索。不能用关键词命中或退出 0 代替语义验收。
+
+安装 Codex CLI 和 PyYAML 后可单独运行 `python3 -B scripts/evals/review_lifecycle.py`。脚本只向临时 HOME 和 CODEX_HOME 安装自制本地插件，验证安装、拒绝损坏更新并保留旧版、更新、禁用和移除，核对缓存、Hook 配置与内嵌 Skill。它不执行 Hook，不调用模型，也不改用户安装。普通单元测试不依赖 Codex CLI。
+
 ## 飞书回执与交接
 
 另有 8 道独立题，使用前面的 prepare 和 observe 命令，题号见 `lark_field_trials.json`。与首批 15 题分开统计。盲测只传 prepare 生成的提示和文件。按每条 criteria 复核最终回答和实际命令，任一项缺失都保留为未通过。对照评估在相同输入上记录首轮表现，不把调试重试拼成一次全量成绩。

@@ -60,7 +60,8 @@ class DeepSeekSyncTests(unittest.TestCase):
             fixture = Path(directory)
             _, environment = self.install_fixture(fixture)
             checkout = fixture / "checkout"
-            for name in ("brownfield-recon", "lark-context-explore", "server-tech-design", "codex-agent-rules"):
+            for name in ("brownfield-recon", "lark-context-explore", "server-tech-design",
+                         "skill-plugin-review", "codex-agent-rules"):
                 shutil.copytree(REPO / name, checkout / name)
             script = checkout / "scripts/sync-deepseek.sh"
             script.parent.mkdir()
@@ -88,10 +89,15 @@ class DeepSeekSyncTests(unittest.TestCase):
             skills = fixture / "skills"
             script, environment = self.install_fixture(fixture)
 
-            expected_skills = {"brownfield-recon", "lark-context-explore", "server-tech-design"}
+            expected_skills = {"brownfield-recon", "lark-context-explore", "server-tech-design", "skill-plugin-review"}
             self.assertEqual({path.name for path in skills.iterdir()}, expected_skills)
             for name in expected_skills:
                 self.assertTrue((skills / name / "SKILL.md").is_file())
+
+            for resource in ("scripts/inspect_target.py", "references/standards.md",
+                             "references/evaluation.md", "agents/openai.yaml"):
+                self.assertEqual((skills / "skill-plugin-review" / resource).read_bytes(),
+                                 (REPO / "skill-plugin-review" / resource).read_bytes())
 
             old_copy = skills / "travel-english-coach" / "SKILL.md"
             old_copy.parent.mkdir()

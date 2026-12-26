@@ -1,0 +1,4 @@
+interface:
+  display_name: "Skill 与插件评审"
+  short_description: "评审指定 Skill 或 Agent 插件的规范、触发、权限和执行效果"
+  default_prompt: "用 $skill-plugin-review 评审我指定的 Skill 或插件，按影响列出证据、修复建议和未验证项。"

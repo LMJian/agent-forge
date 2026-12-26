@@ -10,6 +10,7 @@
 | [brownfield-recon](brownfield-recon/SKILL.md) | 独立 Skill | 调研已有代码、接口契约和失败路径，形成修改前的行为基线与保留／替换／移除判断。 |
 | [server-tech-design](server-tech-design/SKILL.md) | 独立 Skill | 编写、评审和优化服务端技术方案，讲清主流程、关键决策与相关工程约束。 |
 | [lark-context-explore](lark-context-explore/SKILL.md) | 独立 Skill | 从飞书文档、消息、会议等来源收集事项背景，形成带出处、时间线和待确认问题的交接包。 |
+| [skill-plugin-review](skill-plugin-review/SKILL.md) | 独立 Skill | 评审指定 Skill 或 Agent 插件的规范、触发、权限和交付效果，按影响列出证据和修复建议。 |
 | [codex-agent-rules](codex-agent-rules/README.md) | 用户级 `AGENTS.md` 模板（Codex、DeepSeek Harness） | 使用 Computer Use 前要求明确授权，并限制大范围读取、重复失败和冗长工具输出。 |
 
 ## 开始使用
@@ -23,6 +24,7 @@ git clone https://github.com/LMJian/agent-forge.git
 - **完整研发任务**：加载或安装克隆目录中的 `harness-devflow/`，在目标代码仓库中调用 `flow`。插件已包含两个专业 Skills 及其资源。
 - **聚焦调研或设计**：单独加载 `brownfield-recon/` 或 `server-tech-design/`，也可以让 Agent 阅读对应的 `SKILL.md`。
 - **收集飞书事项背景**：加载 `lark-context-explore/`，提供项目名、文档链接或群等线索，整理可追溯的背景包。
+- **评审 Skill 或插件**：加载 `skill-plugin-review/`，指定目标目录、入口文件或已安装名称。
 - **设置个人执行规则**：将 `codex-agent-rules/AGENTS.md` 安装或合并到 `~/.codex/AGENTS.md`（Codex）与 `~/.agents/AGENTS.md`（DeepSeek Harness），让新会话默认遵循 Computer Use 授权与低消耗执行约定。
 
 在 Codex 安装插件后，可用 `$harness-devflow:flow` 启动；DeepSeek Harness 通过 `harness-devflow/dsh/` 打包，入口 Skill 为 `harness-devflow`。具体配置见 [插件使用说明](harness-devflow/README.md#使用)。
@@ -33,7 +35,7 @@ git clone https://github.com/LMJian/agent-forge.git
 
 DeepSeek Harness 默认从 `~/.agents/skills/` 读取用户 Skill，并支持以本地目录方式安装插件 bundle。
 
-- **独立 Skills**：`brownfield-recon`、`lark-context-explore`、`server-tech-design` 完整复制到 `~/.agents/skills/<name>/`。
+- **独立 Skills**：`brownfield-recon`、`lark-context-explore`、`server-tech-design`、`skill-plugin-review` 完整复制到 `~/.agents/skills/<name>/`。
 - **完整流程**：在 DeepSeek Harness 中安装 `harness-devflow/dsh/`（Plugins → Add plugin，或插件管理器 `install_bundle`）。宿主模块注册 `harness-devflow/skills/` 下的 16 个 Skill 与入口 Skill `harness-devflow`，运行时仍是 `harness-devflow/scripts/harness.py`，不复制第二份 Skill 或契约文件。
 - **用户级规则**：`codex-agent-rules/AGENTS.md` 同步到 `~/.agents/AGENTS.md`，由 DeepSeek Harness 的用户级指令链在会话开始时读取（`~/.dsh/AGENTS.md` 优先）。
 - **宿主差异**：工具名、审批、恢复、委派和 worktree 的对应关系见 [DeepSeek Harness 宿主映射](harness-devflow/references/dsh-host.md)。
@@ -118,12 +120,24 @@ $lark-context-explore 根据这个飞书文档，整理项目背景、关键决�
 
 完整范围和授权边界见 [Skill 说明](lark-context-explore/SKILL.md)，离线验证方式见 [维护验证](lark-context-explore/references/evaluation.md)。
 
+## skill-plugin-review：评审 Skill 与插件
+
+默认只读。按目标宿主核对规范，沿任务路径检查指令和工具行为。插件还会检查组件注册、交接和权限。报告区分静态发现、行为实测和相对基线的收益。离线预检脚本使用 Python 3.10+ 和 PyYAML，缺少依赖时仍可依据源文件评审。
+
+在仓库根目录加载 [评审 Skill](skill-plugin-review/SKILL.md) 后，可分别请求
+
+```text
+用 $skill-plugin-review 评审 ./brownfield-recon/SKILL.md，重点看误触发和权限边界。
+用 $skill-plugin-review 评审 ./harness-devflow/ 在 Codex 下的插件注册和阶段交接，只做静态检查。
+```
+
 ## 如何选择与组合
 
 - 只需要理解或调研现有实现：使用 `brownfield-recon`。
 - 已有清楚的需求和背景，只需要方案编写或评审：使用 `server-tech-design`。
 - 需要持续推进需求、实现、验证和交付，并保存可恢复状态：使用 `harness-devflow`。
 - 需要从飞书多种来源整理事项背景或交接材料：使用 `lark-context-explore`。
+- 需要评审 Skill 本身或 Agent 插件的质量和兼容性：使用 `skill-plugin-review`。
 - 需要统一 Computer Use 授权和工具输出约束：安装 `codex-agent-rules/AGENTS.md`（Codex 与 DeepSeek Harness）。
 
 两个独立 Skills 也有明确的产物交接约定，支持在不同会话中先调研、再设计：
@@ -167,6 +181,7 @@ Harness 已在 `harness-devflow/skills/` 内包含两个专业 Skill 及全部�
 ├── brownfield-recon/       # 独立调研 Skill 及配套资源
 ├── lark-context-explore/   # 飞书事项背景收集、证据记录和离线校验
 ├── server-tech-design/     # 独立设计 Skill 及配套资源
+├── skill-plugin-review/    # Skill 与插件评审、规范参考和离线预检
 └── scripts/                # sync-deepseek.sh：同步 Skill 与规则到本机
 ```
 
@@ -175,6 +190,7 @@ Harness 已在 `harness-devflow/skills/` 内包含两个专业 Skill 及全部�
 - 完整开发流程：使用 `harness-devflow/`，按 [插件接入说明](harness-devflow/README.md#使用) 加载或安装。
 - 独立调研或设计：将 `brownfield-recon/` 或 `server-tech-design/` 完整目录放入所用宿主的 Skills 目录，也可在任务中指定其 `SKILL.md` 路径使用。
 - 飞书事项背景收集：将 `lark-context-explore/` 完整目录放入 Skills 目录，并准备已授权的 `lark-cli` 环境。
+- 评审 Skill 或插件：加载完整的 `skill-plugin-review/` 目录，或在任务中指定其 `SKILL.md` 路径。
 - 全局执行规则：参考 [codex-agent-rules](codex-agent-rules/README.md) 将模板安装或合并到个人 Codex 主目录，或 DeepSeek Harness 的 `~/.agents/AGENTS.md`。
 - 本地同步：运行 `./scripts/sync-deepseek.sh` 更新 `~/.agents/skills/` 与 `~/.codex/AGENTS.md`，并检查 DeepSeek Harness 插件安装状态。
 
