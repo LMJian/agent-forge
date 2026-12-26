@@ -134,6 +134,17 @@ class FollowUpChecks(unittest.TestCase):
                       .replace("Archive 写入。", "Worker 写入。"))
         self.second = self.first.replace("12h", "6h")
 
+    def test_a_consistent_but_unapproved_downstream_hop_still_fails(self):
+        draft = (self.first.replace("Queue -->|写入| Worker",
+                                    "Queue -->|写入| Worker\n    Worker -->|写入| Archive")
+                 .replace("Queue->>Worker: 写入", "Queue->>Worker: 写入\n    Worker->>Archive: 写入")
+                 .replace("Worker 写入。", "Worker 写入 Archive。"))
+        checks = revision_checks(draft, 12)
+        self.assertFalse(checks["ownership"])
+        for surface in ("dependency", "sequence", "acceptance"):
+            self.assertTrue(checks[surface], surface)
+        self.assertTrue(check_first_preservation(draft))
+
     def test_preserve_reader_and_move_the_write_on_every_surface(self):
         self.assertFalse(any(revision_checks(self.first, 12).values()))
         self.assertFalse(any(revision_checks(self.second, 6).values()))

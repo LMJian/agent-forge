@@ -1,9 +1,9 @@
 ---
 name: server-tech-design
 description: >-
-  写、改、评审服务端技术方案，核对接口表、时序图、存储和回滚。Draft or review backend designs,
-  RFCs and contract changes, including focused spec checks and follow-up revisions.
-  Skip code-only review, existing-code tracing, test-driven development and plain translation.
+  起草、评审或修订服务端技术方案。已有后端方案的完整替换稿、按原格式迁移职责、
+  修改时序图与验收、追问只调数值也适用。Draft or revise backend designs, RFCs and focused contract checks.
+  Skip code-only review, code tracing, implementation, translation and plain rewording.
 ---
 
 # Server-side technical design
@@ -14,7 +14,7 @@ implementation or workflow changes. Standalone tasks do not require Harness.
 
 ## Exact replacements / 整稿保留格式，只替换角色名或数值
 
-用户要求按原格式给完整替换稿，仅迁移已有职责或调整数值时（含后续追问），执行本节即结束。
+用户要求按原格式给完整替换稿，仅迁移已有职责或调整数值时（含后续追问），执行本节即结束。职责交接直接替换原动作的端点，不得自行把原组件接到新组件下游。
 **每轮都用[只读脚本](scripts/patch_tokens.py)生成正文**。它只读取原稿、打印结果，禁止写文件时仍可用。
 直接使用下列命令，无需浏览源码、列目录或读模板。
 
@@ -54,7 +54,9 @@ discovery, templates, unrelated references and full-draft checks. Stop when the 
 - **Full review.** Use [review output](references/review-output.md) for severity and evidence.
   Lead with consequential findings. Verify affected assumptions, contracts, diagrams and failure
   cases. For a clean review, state coverage and remaining gaps. Only edit when asked.
-- **Draft or revise behavior.** Continue below. On a follow-up, start from the latest accepted
+- **Draft or revise behavior.** When retaining wire fields, quote the caller's exact declaration,
+  including its type, name, field number and optionality where provided. Never invent a missing tag.
+  Continue below. On a follow-up, start from the latest accepted
   draft and apply just the changed decision. Keep the user's ordering and protected content.
   For a format-preserving edit replace only the affected tokens, even within a changed line.
 

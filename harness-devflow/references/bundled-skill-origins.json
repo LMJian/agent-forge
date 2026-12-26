@@ -12,10 +12,10 @@
       "scripts/collect_evidence.py": "9ae8333917508ab0a2f4a988c16ff50299f2705971c0a39869c5cc7bd29a392d"
     },
     "server-tech-design": {
-      "SKILL.md": "4011b323a6d824bd625a32cbfdff52d083c29e2c3657d057da0a89d6513d6153",
-      "evals/cases.json": "0a3a64879b560abee3d53928dea253ed176acfc42b83b390504f63fe6fa1c45a",
+      "SKILL.md": "29f4b2138ef8236ea6fdd26b3304f5c92f0005165ba949a12213b7cef0a6cc9f",
+      "evals/cases.json": "607340235c10acbb94317cf66ee899d6b7b982e34e4c51e76b85c6081f9c5fd3",
       "evals/check_first_delivery.py": "48b80963944d4761459871825ba775358548c8d0fdc2093a4d1270d4c37d3388",
-      "evals/test_first_delivery.py": "9b0bf51b7547e0dd1df45e4b39072024ef1d6221a701d599676907a38c5cc3e5",
+      "evals/test_first_delivery.py": "45718c531291e69915f005c373c5039e506a4818a8c22dfd0a208eb07d66c37f",
       "references/delivery.md": "799be076a7c62f5a5c6f74476034b66ed70b6891abed9df287ae6e10ea3a047d",
       "references/diagram-checks.md": "19276ed04d9abbe6996471ff306fe416205dc1bec34785218e00c0ecfaf7ae1c",
       "references/evaluation.md": "c4216b80279efd13a37f82574d90f4d6f0d0c0ca771e4c1b6b877294fbdb014c",
