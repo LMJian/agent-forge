@@ -6,6 +6,8 @@ All commands below follow `python3 <plugin>/scripts/harness.py --repo <checkout>
 
 For an MR use --mr URL in place of --base. For offline review of the whole
 branch use --target-ref. See [scope and CI evidence](review-scope.md).
+When the linked MR will be pushed, replace `--acceptance` in the example with
+`--review-plan FILE`. Pin task-specific checks or adapters with `--task-config FILE`.
 
 Configure real project review checks with `init` and `.harness/project.json`. Determine the
 intended baseline and acceptance from the user's request and actual code, then:
@@ -25,8 +27,10 @@ runs selected checks and records material findings. A question about a diff does
 push, PR creation or fixes outside the requested scope. `local` is the default endpoint.
 
 `pushed` selects push without PR/merge/deploy. Selected integration and knowledge stages still
-apply. The bundled Git adapter checks the remote branch SHA after push and requires an explicit
-remote. A failed readback is an unverified outcome; reconcile remote state before retrying.
+apply. The bundled Git adapter requires a fast-forward from the linked MR's previous remote SHA,
+checks that SHA during the push, and reads
+back the reviewed SHA after push. A failed readback is an unverified outcome. Reconcile remote
+state before retrying.
 
 ## Opt-in deterministic checks
 

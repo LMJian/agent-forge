@@ -75,6 +75,8 @@ def validate_source(workflow, state, name, source_id, module=None, *, inputs_cac
             "Reuse requires a successful review check or eligible module check from this task and checkout")
     require(not source.get("reused_from"), "Select the original executed check, not a reused receipt")
     require(source.get("reuse_inputs"), "This check was not executed with an explicit reuse policy")
+    require(source.get("plan_revision") == state.get("review_context", {}).get("plan_revision"),
+            "Review plan changed; execute a fresh check for the current decisions")
     validate_receipt(workflow, state, source, inputs_cache=inputs_cache)
     verify_snapshots(workflow.root, source["evidence"])
     return source

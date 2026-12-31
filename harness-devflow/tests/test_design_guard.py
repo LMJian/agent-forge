@@ -282,7 +282,8 @@ func (second Tool[B]) Invoke() bool { return auth.Allowed() }
             "scan": scan["report"], "reason": "Update the fixture label", "interfaces": "No API changes",
             "storage": "Change the inserted label value", "impact": "Only the new label changes",
             "verification": "Scan the full SQL value and preserve its delimiter and text",
-            "approval": {"actor": "user", "note": "Approve the fixture change to state--new"},
+            "approval": {"actor": "user", "note": "Approve the fixture change to state--new",
+                         "change_ids": [scan["changes"][0]["id"]]},
         }
         atomic_json(result_path, body)
         self.assertEqual(cli("submit", "--result", str(result_path))["status"], "complete")
@@ -355,12 +356,35 @@ func permit(auth *Auth) bool { return auth.Allowed() }
         report["details"]["design_changes"] = details; report["artifacts"] += artifacts
         with self.assertRaisesRegex(HarnessError, "actual user's decision"):
             self.flow.complete("review", self.artifact("review-no-consent.json", report))
-        details["approval"] = {"actor": "user", "note": "Approve this fixture's TTL change only"}
+        details["approval"] = {"actor": "user", "note": "Approve this fixture's TTL change only",
+                               "change_ids": [c["id"] for c in self.scan()["changes"]]}
         self.flow.complete("review", self.artifact("review-approved.json", report))
         self.assertEqual(gates.gate(self.flow)["status"], "pass")
         self.write("service.go", GO.replace('TTL = 60', 'TTL = 121'))
         with self.assertRaisesRegex(HarnessError, "Unapproved design drift"):
             design_guard.enforce(self.flow, self.flow.load())
+
+    def test_review_approval_cannot_clear_an_unrelated_contract_in_the_same_scan(self):
+        self.write("service.go", GO.replace("TTL = 60", "TTL = 120").replace('json:"id"', 'json:"other_id"'))
+        details, artifacts = self.decision()
+        scan = self.scan()
+        ttl = next(c["id"] for c in scan["changes"] if "TTL" in c["symbol"])
+        field = next(c["id"] for c in scan["changes"] if c["symbol"] == "Record.ID")
+        state = self.flow.load()
+        state["review_context"]["plan"] = {"decisions": [
+            {"id": "ttl", "status": "accepted", "statement": "Approve the fixture's TTL extension", "source": "Fixture user"},
+            {"id": "rename", "status": "superseded", "statement": "Rename the identifier", "source": "Old fixture draft"},
+        ]}
+        details["decision_changes"] = {"ttl": [ttl]}
+        report = {"stage": "review", "details": {"design_changes": details}, "artifacts": artifacts}
+        grant, _ = design_guard.decision(self.flow, state, report)
+        self.assertEqual(grant["ids"], [ttl])
+        self.assertNotIn(field, grant["decision_bindings"])
+        with self.assertRaisesRegex(HarnessError, "Record.ID"):
+            design_guard.enforce(self.flow, state, grant["ids"])
+        details["decision_changes"]["rename"] = [field]
+        with self.assertRaisesRegex(HarnessError, "accepted review decisions"):
+            design_guard.decision(self.flow, state, report)
 
     def test_proposal_can_be_approved_before_product_code_is_written(self):
         self.flow.abort("Use a disposable development fixture")

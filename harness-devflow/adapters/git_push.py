@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Optional Git remote push adapter. Never force-push or guess the destination."""
+"""Optional Git remote push adapter. Only publish fast-forward updates."""
 import argparse
 import json
 import os
@@ -27,9 +27,20 @@ def main():
     destinations = git("remote", "get-url", "--push", "--all", args.remote).splitlines()
     if not destinations:
         raise ValueError("Remote has no push destination")
+    previous = request.get("expected_remote_head")
+    if previous:
+        for destination in destinations:
+            if git("ls-remote", "--exit-code", "--", destination, ref).split() != [previous, ref]:
+                raise ValueError("Remote source changed after MR review; refresh the review before pushing")
+        # The lease checks the exact old ref during the write. The ancestry check
+        # ensures it cannot authorize a history rewrite.
+        try:
+            git("--no-replace-objects", "merge-base", "--is-ancestor", previous, request["head"])
+        except subprocess.CalledProcessError as error:
+            raise ValueError("Reviewed commit must fast-forward the MR's remote source") from error
     # Force revision parsing even if a branch or tag is named after the SHA.
     try:
-        push_and_verify(git, args.remote, request["head"], ref, destinations)
+        push_and_verify(git, args.remote, request["head"], ref, destinations, previous=previous)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(json.dumps({"schema_version": 1, "status": "unknown", "summary": str(error)}))
         sys.exit(1)
@@ -45,8 +56,9 @@ def main():
                       "remote": args.remote, "head": request["head"], "remote_head": request["head"], "ref": ref}))
 
 
-def push_and_verify(git, remote, head, ref, destinations):
-    git("push", "--no-follow-tags", remote, f"{head}^{{commit}}:{ref}", timeout=180)
+def push_and_verify(git, remote, head, ref, destinations, *, previous=None):
+    lease = [f"--force-with-lease={ref}:{previous}"] if previous else []
+    git("push", "--no-follow-tags", *lease, remote, f"{head}^{{commit}}:{ref}", timeout=180)
     # A named remote's fetch URL may differ from its push URLs. Verify every
     # destination that Git actually pushes to, including pushInsteadOf rewrites.
     for destination in destinations:

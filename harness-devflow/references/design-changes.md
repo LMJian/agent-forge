@@ -166,10 +166,18 @@ indirect keys, read/write ownership and cost separately. Do not call a scan a co
    addition include that file with `null`, or supply baseline contents to withdraw an edit. Unaffected
    files retain their valid approvals. Superseded decisions remain available only as history.
 
-For `start-review`, attach the same `details.design_changes` to its review report, with
-`approval: {"actor": "user", "note": "quote the actual applicable user decision"}`. Obtain the real
-decision first. The runtime rechecks the scan against actual code before closing review. Never fill
-this object from silence, a reviewer suggestion or a general implementation/push request.
+For `start-review` with a review plan, attach the actual scan and assign individual diff IDs
+with `details.design_changes.decision_changes` (accepted decision ID → list of diff IDs). Add
+only IDs covered by that decision. Previously recorded IDs remain applicable while their exact
+change and accepted decision match. A superseded or edited decision invalidates its bindings.
+A scanner `flow_review` hint may instead use `internal_changes` (diff ID → `{reason, case}`)
+when the comparison and passed review case establish that the external behavior is preserved.
+Protocol and storage changes still need a decision. An unassigned, unapproved ID blocks delivery.
+
+For a local review using plain acceptance, record
+`approval: {"actor": "user", "note": "actual applicable decision", "change_ids": ["diff-id"]}`.
+The runtime rechecks the scan against actual code before closing review. Never fill this object
+from silence, a reviewer suggestion or a general implementation/push request.
 
 Implementation completion, review/integration completion, delivery stages, external adapters and the
 existing push gate re-scan actual code. Unapproved detected changes and parser failures block them

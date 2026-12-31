@@ -106,6 +106,8 @@ Native and builtin providers share quality rules. A host name never implies tool
 model capability. Missing native support selects builtin execution before the operation begins.
 Permission denial, failed tests or uncertain effects never trigger automatic executor fallback.
 
-`start-review --goal ... --base ... --acceptance ... --target pushed` selects an existing-change review entry with the light profile. Its entry cannot be changed after creation. See [focused tasks](../../../references/focused-tasks.md).
+`start-review` selects the existing-change review entry with the light profile. For a linked MR
+with `--target pushed`, use `--review-plan FILE` for the accepted decisions and verification.
+The review entry persists for the life of the task. See [focused tasks](../../../references/focused-tasks.md).
 
 For new Codex tasks, use [the compact contract](../../../references/codex-workflow.md).

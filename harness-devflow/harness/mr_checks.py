@@ -34,13 +34,14 @@ def query(root, *args):
     return obj
 
 
-def identity(root, link):
+def identity(root, link, *, origin=None):
     url = urlsplit(link)
     match = re.fullmatch(r"/([\w.-]+(?:/[\w.-]+)+)/(pull|merge_requests)/(\d+)/?", url.path)
     require(url.scheme == "https" and url.hostname and url.username is None and match, "Expected an HTTPS MR or PR URL")
     repo, kind, number = match.groups()
     require(not set(repo.split("/")).intersection({".", ".."}), "Invalid repository path")
-    origin = git.git(root, "remote", "get-url", "origin")
+    if origin is None:
+        origin = git.git(root, "remote", "get-url", "origin")
     remote = urlsplit(re.sub(r"^git@([^:]+):", r"ssh://git@\1/", origin))
     require(repo == remote.path.strip("/").removesuffix(".git") and remote.hostname == url.hostname,
             "MR URL must match this checkout's origin")

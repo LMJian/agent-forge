@@ -165,7 +165,7 @@ class ExistingChangesTests(RepoCase):
             reuse(self.flow, "unit", receipt["id"])
 
     def test_inherited_push_environment_cannot_mask_real_path_changes(self):
-        self.start_review()
+        self.start_review("pushed")
         receipt = self.check()
         self.finish_review()
         stale = json.dumps({k: os.environ[k] for k in gates.PUSH_VARS if k in os.environ})

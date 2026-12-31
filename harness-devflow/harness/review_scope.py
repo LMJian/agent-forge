@@ -266,17 +266,17 @@ def provenance(root, base, proof, artifacts, objects=()):
 
 
 def executed(root, runs, marker):
-    token = re.compile(r"(?<!\w)" + re.escape(marker) + r"(?!\w)")
-    # Stream large test logs. Ignore skipped tests and Go's non-final RUN lines.
+    name = re.escape(marker)
+    prefix = re.compile(rf"\s*(?:(?:---\s+)?PASS(?:ED)?(?::\s*|\s+)|ok\s+|[✓✔]\s+){name}(?:\s+\(\d+(?:\.\d+)?s\))?\s*")
+    suffix = re.compile(rf"\s*{name}(?:\s+\([^()]+\))?\s+(?:\.\.\.\s+ok|PASSED(?:\s+\[\s*\d+%\])?)\s*")
+    # Match a completed case exactly. A passing subtest or a diagnostic mentioning it is insufficient.
     for run in runs:
         for entry in run["evidence"]:
             if Path(entry["path"]).name not in {"stdout.log", "stderr.log"}:
                 continue
             with inside(root, entry["path"]).open(errors="replace") as stream:
                 for line in stream:
-                    if not token.search(line) or re.search(r"\b(?:skip(?:ped)?|xfail|ignored|not run)\b", line, re.I):
-                        continue
-                    if re.search(r"(?:^|\s)(?:PASS(?:ED)?\b|ok\b|[✓✔])", line):
+                    if prefix.fullmatch(line) or suffix.fullmatch(line):
                         return True
     return False
 

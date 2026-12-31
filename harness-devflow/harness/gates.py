@@ -19,8 +19,17 @@ PUSH_VARS = ("PATH", "PWD", "OLDPWD", "SHLVL", "_", "GIT_PREFIX", "GIT_EXEC_PATH
              "SDKROOT", "CPATH", "LIBRARY_PATH", "MANPATH")
 
 
-def gate(workflow: Workflow) -> dict:
+def gate(workflow: Workflow, *, for_push: bool = False) -> dict:
     state = workflow.load()
+    if for_push:
+        policy = state["workflow"]
+        require(policy["enabled"]["push"], "This task is local-only; configure a user-authorized push target first")
+        if policy["enabled"]["integration"] and policy["integration_position"] == "before_push":
+            require(state["stages"]["integration"]["status"] == "done",
+                    "Complete the required integration stage before pushing")
+        if state.get("mr") and policy["entry"] == "review":
+            require(state["review_context"].get("plan"),
+                    "MR delivery needs explicit acceptance evidence; set a review plan first")
     workflow.consistent(state)
     from .design_guard import enforce
     drift = enforce(workflow, state)
@@ -34,7 +43,7 @@ def gate(workflow: Workflow) -> dict:
     return {"status": "pass", "task": workflow.task, "head": vcs.head(workflow.root)}
 
 
-def check_push(root: Path, lines: str) -> dict:
+def check_push(root: Path, lines: str, *, remote_url: str | None = None) -> dict:
     branch = vcs.branch(root)
     sha = vcs.head(root)
     candidates = []
@@ -53,13 +62,17 @@ def check_push(root: Path, lines: str) -> dict:
         pinned = local_ref in (sha, sha + "^{commit}") and remote_ref == branch_ref
         require(branch and (local_ref == branch_ref or pinned) and local_sha == sha,
                 "Push the reviewed current branch at HEAD; switch checkout to review another ref")
-        matching = [s for s in candidates if s["stages"]["review"].get("head") == sha and
-                    s["stages"]["review"]["status"] == "done"]
-        require(matching, f"No review for pushed branch {branch} at {sha}")
-        selected = max(matching, key=lambda s: s["updated_at"])
+        require(candidates, f"No review for pushed branch {branch} at {sha}")
+        # A new task can supersede an old review without changing HEAD.
+        from .engine import current
+        active = [s for s in candidates if current(s) is not None]
+        selected = max(active or candidates, key=lambda s: (s["updated_at"], s["created_at"], s["task"]))
         if selected.get("mr"):
             require(remote_ref == "refs/heads/" + selected["mr"]["source"] and fields[3] == selected["mr"]["head"],
                     "Push must update the reviewed MR branch and previous SHA")
+            require(remote_url, "MR pushes need the Git hook destination; pass --remote-url=\"$2\" to check-push")
+            from .mr_checks import identity
+            identity(root, selected["mr"]["url"], origin=remote_url)
         workflow = Workflow(root, selected["task"])
         # Only a hook for this exact in-flight push inherits its caller's environment.
         request = os.getenv("HARNESS_REQUEST")
@@ -70,7 +83,7 @@ def check_push(root: Path, lines: str) -> dict:
             original = json.loads(os.environ["HARNESS_PUSH_ENV"])
             workflow.check_env = {k: v for k, v in os.environ.items() if k not in PUSH_VARS}
             workflow.check_env.update({k: original[k] for k in PUSH_VARS if k in original})
-        gate(workflow)
+        gate(workflow, for_push=True)
     return {"status": "pass"}
 
 
@@ -83,7 +96,7 @@ def install(root: Path, plugin_root: Path) -> dict:
     path.parent.mkdir(parents=True, exist_ok=True)
     command = " ".join(shlex.quote(s) for s in
                        (sys.executable, str(plugin_root / "scripts/harness.py"), "--repo", ".", "check-push"))
-    content = f"#!/bin/sh\n# harness-devflow: optional local Git gate\nexec {command}\n"
+    content = f'#!/bin/sh\n# harness-devflow: optional local Git gate\nexec {command} --remote-url="$2"\n'
     if path.exists() or path.is_symlink():
         require(not path.is_symlink() and path.read_text() == content,
                 "An existing pre-push hook is present; compose check-push manually, do not overwrite it")

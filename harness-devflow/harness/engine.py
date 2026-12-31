@@ -124,6 +124,15 @@ class Workflow:
     def config(self) -> dict:
         return validate_config(read_json(inside(self.root, ".harness/project.json")))
 
+    def task_configuration(self, overrides=None) -> dict:
+        config = self.config
+        if overrides is None:
+            return config
+        require(isinstance(overrides, dict) and set(overrides) <= {"checks", "stage_checks", "adapters"},
+                "Task configuration supports checks, stage_checks and adapters")
+        require(all(isinstance(value, dict) for value in overrides.values()), "Task configuration entries must be objects")
+        return validate_config({**config, **overrides})
+
     def load(self, *, active: bool = True, config_check: bool = True, branch_check: bool = True) -> dict:
         state = read_json(self.path)
         require(state.get("schema_version") == STATE_SCHEMA,
@@ -139,7 +148,7 @@ class Workflow:
         if active:
             require(not state.get("aborted"), "Workflow was aborted; start a new task ID")
         if config_check:
-            require(state["config_hash"] == digest(self.config),
+            require(state["config_hash"] == digest(self.task_configuration(state.get("task_config"))),
                     "Project configuration changed; run sync-config with a reason")
         return state
 
@@ -152,14 +161,17 @@ class Workflow:
 
     def start(self, goal: str, base_ref: str | None = None, *, options: dict | None = None,
               acceptance: list[str] | None = None, mr: str | None = None, target_ref: str | None = None,
-              observation: bool = False) -> dict:
+              observation: bool = False, task_config: dict | None = None, review_plan: dict | None = None) -> dict:
         nonempty(goal, "goal")
-        config = self.config
+        config = self.task_configuration(task_config)
         workflow = resolve_workflow(config, options)
         if workflow["entry"] == "review":
-            strings(acceptance, "existing-change acceptance")
+            if review_plan is None:
+                strings(acceptance, "existing-change acceptance")
+            else:
+                require(acceptance is None, "Use either --review-plan or --acceptance")
         else:
-            require(acceptance is None, "Acceptance override is only for start-review")
+            require(acceptance is None and review_plan is None, "Acceptance override is only for start-review")
         from . import mr_checks, review_scope
         require(not (mr and target_ref), "Select an MR or an offline target ref")
         remote = mr_checks.begin(self.root, mr) if mr else None
@@ -201,7 +213,13 @@ class Workflow:
             if workflow["entry"] == "review":
                 state["review_context"] = {"acceptance": acceptance, "base_sha": base_sha,
                                            "scope": "base through HEAD plus staged, unstaged and untracked changes"}
+                if review_plan is not None:
+                    self.set_review_plan(state, review_plan)
+            if task_config is not None:
+                state["task_config"] = task_config
             state["stages"] = {s: policy_stage(state, s) for s in workflow["order"]}
+            from .runner import preflight
+            preflight(self, state)
             self.save(state, "start", workflow=workflow)
         return self.summary(state)
 
@@ -250,7 +268,7 @@ class Workflow:
             code = vcs.fingerprint(self.root)
         problems = self.stale(state, code=code, inputs_cache=inputs_cache)
         try:
-            if state["config_hash"] != digest(self.config):
+            if state["config_hash"] != digest(self.task_configuration(state.get("task_config"))):
                 problems.append({"stage": "configuration", "reason": "Configuration changed; run sync-config with a reason"})
         except HarnessError as error:
             problems.append({"stage": "configuration", "reason": str(error)})
@@ -431,11 +449,6 @@ class Workflow:
         grant = None
         if stage == "design_approval" or stage == "review" and state["workflow"]["entry"] == "review":
             grant, _ = design_guard.decision(self, state, report)
-            if grant and stage == "review":
-                approval = details["design_changes"].get("approval", {})
-                require(approval.get("actor") == "user", "Review-only contract changes need the actual user's decision")
-                from .review_scope import assert_decision
-                assert_decision(approval.get("note"))
             if grant:
                 report["_contract_approval"] = grant
         if stage in {"interfaces", "implement", "review", "integration", "push", "pr", "release", "deploy"}:
@@ -647,8 +660,9 @@ class Workflow:
             require(not unresolved_stage(state, stage),
                     "Resolve failed or pending work before skipping a stage")
             if stage == "integration":
-                from .quality import preview_cases
-                require(not preview_cases(self, state), "Required preview acceptance cannot be skipped")
+                from .quality import deferred_cases
+                acceptance = "preview" if state["workflow"]["integration_position"] == "after_push" else "integration"
+                require(not deferred_cases(self, state), f"Required {acceptance} acceptance cannot be skipped")
             state["stages"][stage].update(status="skipped", reason=reason, ended_at=now())
             self.save(state, "skip", stage=stage, reason=reason)
             return self.summary(state)
@@ -698,12 +712,16 @@ class Workflow:
             self.save(state, "reopen", stage=stage, reason=reason)
             return self.summary(state)
 
-    def sync_config(self, reason: str) -> dict:
+    def sync_config(self, reason: str, *, task_config: dict | None = None, review_plan: dict | None = None) -> dict:
         nonempty(reason, "reason")
         with file_lock(inside(self.root, ".harness/runs/start.lock")), file_lock(self.lock_path):
             state = self.load(config_check=False)
-            config = self.config
-            if digest(config) == state["config_hash"]:
+            old_review = state.get("review_context", {})
+            changed_plan = review_plan is not None and old_review.get("plan") != review_plan
+            require(review_plan is None or state["workflow"]["entry"] == "review", "Review plans belong to start-review tasks")
+            overrides = state.get("task_config") if task_config is None else task_config
+            config = self.task_configuration(overrides)
+            if not changed_plan and digest(config) == state["config_hash"] and overrides == state.get("task_config"):
                 return self.summary(state)
             previous = state["config"]
             affected = set()
@@ -717,10 +735,25 @@ class Workflow:
             # Committing changed project configuration changes HEAD and invalidates code evidence.
             affected.update(item["stage"] for item in self.stale(state) if item["stage"] in CODE_BOUND)
             workflow = resolve_workflow(config, state["workflow_overrides"])
+            prospective = {**state, "workflow": workflow, "config": config, "task_config": overrides}
+            if changed_plan:
+                prospective["review_context"] = copy.deepcopy(old_review)
+                self.set_review_plan(prospective, review_plan)
+                affected.add("review")
+            from .runner import preflight
+            preflight(self, prospective)
+            from .quality import validate_review_plan
+            if not changed_plan and (plan := old_review.get("plan")):
+                validate_review_plan(prospective, plan)
             self.apply_policy(state, workflow, reason, affected, config=config)
             self.assert_sole_active(state)
             state.update(config=config, config_hash=digest(config), execution_hash=execution_hash(config))
-            self.save(state, "sync_config", reason=reason)
+            if overrides is not None:
+                state["task_config"] = overrides
+            if changed_plan:
+                state["history"][-1]["review_context"] = old_review
+                state["review_context"] = prospective["review_context"]
+            self.save(state, "configure_review" if changed_plan else "sync_config", reason=reason)
             return self.summary(state)
 
     def apply_policy(self, state: dict, workflow: dict, reason: str, affected: set | None = None, *, config=None) -> None:
@@ -785,6 +818,12 @@ class Workflow:
                                         self.report_for(state, "intake")["details"]["modules"]}
         state["workflow"] = workflow
 
+    def set_review_plan(self, state, plan):
+        from .quality import validate_review_plan
+        acceptance = validate_review_plan(state, plan)
+        context = state["review_context"]
+        context.update(plan=plan, acceptance=acceptance, plan_revision=context.get("plan_revision", 0) + 1)
+
     def configure_flow(self, options: dict, reason: str) -> dict:
         nonempty(reason, "reason")
         with file_lock(inside(self.root, ".harness/runs/start.lock")), file_lock(self.lock_path):
@@ -793,6 +832,12 @@ class Workflow:
             overrides = {**old, **options, "stages": {**old.get("stages", {}), **options.get("stages", {})},
                          "capabilities": {**old.get("capabilities", {}), **options.get("capabilities", {})}}
             workflow = resolve_workflow(state["config"], overrides)
+            prospective = {**state, "workflow": workflow}
+            from .runner import preflight
+            preflight(self, prospective)
+            from .quality import validate_review_plan
+            if plan := state.get("review_context", {}).get("plan"):
+                validate_review_plan(prospective, plan)
             self.apply_policy(state, workflow, reason)
             self.assert_sole_active(state)
             state["workflow_overrides"] = overrides

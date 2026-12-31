@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -61,6 +62,47 @@ class PushDestinationTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout)["status"], "fail")
         self.assert_head(self.fetch, self.old)
+
+    def test_stale_mr_remote_head_blocks_even_a_fast_forward(self):
+        self.git("push", "fixture", "HEAD:refs/heads/feature/push")
+        self.git("commit", "--allow-empty", "-m", "Final reviewed delta")
+        reviewed = self.git("rev-parse", "HEAD")
+        request = json.loads(self.request.read_text())
+        request.update(head=reviewed, expected_remote_head=self.old)
+        self.request.write_text(json.dumps(request))
+
+        result = self.push()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Remote source changed after MR review", json.loads(result.stdout)["summary"])
+        self.assert_head(self.fetch, self.head)
+
+        request["expected_remote_head"] = self.head
+        self.request.write_text(json.dumps(request))
+        result = self.push()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_head(self.fetch, reviewed)
+
+    def test_mr_remote_change_between_probe_and_push_is_rejected(self):
+        self.git("commit", "--allow-empty", "-m", "Final delta")
+        request = json.loads(self.request.read_text())
+        request.update(head=self.git("rev-parse", "HEAD"), expected_remote_head=self.old)
+        self.request.write_text(json.dumps(request))
+        # Put the intermediate revision on the remote without moving the source ref.
+        self.git("push", "fixture", f"{self.head}:refs/heads/intermediate")
+        real_git = shutil.which("git")
+        shim = self.root / "git"
+        shim.write_text(f"#!{sys.executable}\nimport os, subprocess, sys\n"
+                        f"real_git = {real_git!r}\n"
+                        "if sys.argv[1] == 'push':\n"
+                        f"    subprocess.run([real_git, '-C', {str(self.fetch)!r}, 'update-ref', "
+                        f"'refs/heads/feature/push', {self.head!r}], check=True)\n"
+                        "os.execv(real_git, [real_git, *sys.argv[1:]])\n")
+        shim.chmod(0o755)
+        with patch.dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"]):
+            result = self.push()
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("stale info", result.stderr)
+        self.assert_head(self.fetch, self.head)
 
     def test_tag_named_after_reviewed_sha_cannot_redirect_push(self):
         self.git("commit", "--allow-empty", "-m", "Unreviewed")

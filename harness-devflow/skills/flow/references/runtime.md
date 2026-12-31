@@ -210,8 +210,11 @@ external effects. Assistance cannot change after module planning. A failed check
 capability cannot be skipped as inapplicable. Only selected interfaces, integration and knowledge
 support an actual applicability skip. Do not weaken the endpoint to evade its requirements.
 
-`gate` verifies a current review before push. Optional `install-git-hook` refuses existing hooks;
-compose `check-push` into a project hook manager when requested. Organizational enforcement belongs
+`gate` checks review readiness. `gate --for-push`, `check-push` and the push adapter additionally
+check push eligibility and required pre-push integration. For Harness delivery use the adapter
+after those stages close. Optional `install-git-hook` refuses existing hooks. When authorized to
+compose a hook, pass its second Git argument as `check-push --remote-url="$2"`.
+Organizational enforcement belongs
 in CI and the hosting platform. Native host permissions remain authoritative.
 
 ## Professional methods
@@ -233,7 +236,10 @@ scheduler/worker handle is accepted only after actual creation and does not prov
 
 ## Focused entry and repository groups
 
-`start-review --goal ... --base ... --acceptance ... [--target pushed]` reviews existing changes without development history. `context [--all] [--module ID]` reads artifact references; `ack-context CONTENT_ID` records actual reading only.
+`start-review --goal ... --mr URL --review-plan FILE --task-config FILE --target pushed`
+uses the [task's decisions and acceptance evidence](../../../references/review-scope.md#pin-the-effective-decisions-and-verification).
+For a focused local review, use `--acceptance` and an MR or offline baseline.
+`context [--all] [--module ID]` reads artifact references. `ack-context CONTENT_ID` records actual reading only.
 
 Group commands do not require `--task`: `link-repositories --manifest FILE`, `repositories-status GROUP`, `record-group-check GROUP --repository ID --run RUN_ID`. They keep each repository task independent and validate shared integration evidence; see [repository groups](../../../references/repository-groups.md).
 

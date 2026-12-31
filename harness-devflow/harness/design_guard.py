@@ -301,6 +301,10 @@ def scan(workflow, state, proposal_path=None):
 
 def _approved_by_path(workflow, state):
     allowed, covered = {}, set()
+    plan = state.get("review_context", {}).get("plan")
+    decisions = {d["id"]: digest(d) for d in (plan or {}).get("decisions", []) if d["status"] == "accepted"}
+    plan_digest = digest(plan) if plan else None
+    from .quality import passed_cases
     policy, scanner = digest(state["config"].get("contract_paths", {})), _scanner_digest()
     stage_sets = [state["stages"], *(h["stages"] for h in reversed(state["history"]) if "stages" in h)]
     for stages in stage_sets:
@@ -314,8 +318,10 @@ def _approved_by_path(workflow, state):
             # Record this before checking evidence: damaged evidence must never
             # resurrect a superseded decision.
             by_path = grant.get("by_path", {})
-            current = by_path.keys() - covered
-            covered.update(current)
+            scoped = name == "review" and grant.get("review_scoped")
+            current = by_path.keys() if scoped else by_path.keys() - covered
+            if not scoped:
+                covered.update(current)
             if not current or grant.get("base_sha") != state["base_sha"] or (
                     grant.get("scanner_digest") != scanner or grant.get("policy_digest") != policy):
                 continue
@@ -323,8 +329,17 @@ def _approved_by_path(workflow, state):
                 verify_snapshots(workflow.root, item["evidence"])
             except (HarnessError, KeyError, OSError):
                 continue
+            internal = grant.get("internal_changes", {})
+            verified = (passed_cases(workflow, state, set(internal.values()))
+                        if isinstance(internal, dict) and internal and grant.get("plan_digest") == plan_digest else set())
             for path in current:
-                allowed[path] = set(by_path[path])
+                ids = set(by_path[path])
+                if name == "review" and plan:
+                    bindings = grant.get("decision_bindings", {})
+                    ids = {cid for cid in ids if (cid in bindings and
+                           decisions.get(bindings[cid]["decision"]) == bindings[cid]["digest"]) or
+                           (verified and internal.get(cid) in verified)}
+                allowed.setdefault(path, set()).update(ids)
     return allowed
 
 
@@ -354,6 +369,51 @@ def _require_bound_artifacts(workflow, state, artifacts):
                 "Attached contract changes require details.design_changes with the scan and proposal")
 
 
+def review_approvals(workflow, state, details, changes):
+    from .review_scope import assert_decision
+    chosen, bindings = set(), {}
+    plan = state["review_context"].get("plan")
+    known = {change["id"]: change["kind"] for change in changes}
+
+    def add(ids):
+        require(ids <= known.keys() and not ids.intersection(chosen),
+                "Design approval includes an unknown or duplicate change ID")
+        chosen.update(ids)
+
+    if not plan:
+        approval = details.get("approval", {})
+        require(isinstance(approval, dict) and approval.get("actor") == "user",
+                "Review-only contract changes need the actual user's decision")
+        assert_decision(approval.get("note"))
+        add(set(strings(approval.get("change_ids"), "approval.change_ids")))
+        return chosen, {}
+
+    decisions = {d["id"]: d for d in plan["decisions"] if d["status"] == "accepted"}
+    groups = details.get("decision_changes", {})
+    require(isinstance(groups, dict) and groups.keys() <= decisions.keys(),
+            "Design changes must reference accepted review decisions")
+    for key, ids in groups.items():
+        assert_decision(decisions[key]["statement"])
+        ids = set(strings(ids, f"decision_changes.{key}"))
+        add(ids)
+        bindings.update((cid, {"decision": key, "digest": digest(decisions[key])}) for cid in ids)
+    internal = details.get("internal_changes", {})
+    require(isinstance(internal, dict), "internal_changes must map change IDs to verified case evidence")
+    from .quality import passed_cases
+    supporting_cases = {}
+    for cid, evidence in internal.items():
+        require(known.get(cid) == "flow_review", "Only a flow-review hint can be classified as an internal change")
+        require(isinstance(evidence, dict), "Internal change needs a passed case and comparison")
+        nonempty(evidence.get("reason"), "internal change comparison")
+        supporting_cases[cid] = nonempty(evidence.get("case"), "internal change case")
+    if supporting_cases:
+        case_ids = set(supporting_cases.values())
+        require(passed_cases(workflow, state, case_ids) == case_ids,
+                "Internal classification needs current, passing case evidence from this plan")
+    add(set(internal))
+    return chosen, {"decision_bindings": bindings, "internal_changes": supporting_cases, "plan_digest": digest(plan)}
+
+
 def decision(workflow, state, report):
     details = report.get("details", {}).get("design_changes")
     if details is None:
@@ -377,10 +437,16 @@ def decision(workflow, state, report):
     declared = {inside(workflow.root, entry) for entry in report["artifacts"]}
     require(all(inside(workflow.root, entry) in declared for entry in evidence),
             "Scan and proposal must be declared approval artifacts")
+    approved = {c["id"] for c in actual["changes"]}
+    bindings = {}
+    if state["workflow"]["entry"] == "review":
+        approved, bindings = review_approvals(workflow, state, details, actual["changes"])
+        bindings["review_scoped"] = True
     by_path = {name: [] for name in actual["inputs"]}
     for change in actual["changes"]:
-        by_path[change["path"]].append(change["id"])
-    grant = {"ids": [c["id"] for c in actual["changes"]], "by_path": by_path, "base_sha": actual["base_sha"],
+        if change["id"] in approved:
+            by_path[change["path"]].append(change["id"])
+    grant = {"ids": sorted(approved), "by_path": by_path, "base_sha": actual["base_sha"], **bindings,
              "policy_digest": actual["policy_digest"], "contract_digest": actual["contract_digest"],
              "scanner_digest": actual["scanner_digest"]}
     return grant, evidence

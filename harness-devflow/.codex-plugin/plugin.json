@@ -1,6 +1,6 @@
 {
   "name": "harness-devflow",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Start or resume Harness Devflow tasks from saved project state, review changes and verify delivery.",
   "author": {
     "name": "Harness Devflow contributors"

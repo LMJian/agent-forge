@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import time
 import uuid
 
@@ -17,6 +18,52 @@ from .storage import atomic_json, file_lock, inside, snapshots, verify_snapshots
 
 
 MAX_RESPONSE_BYTES = 1024 * 1024
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent
+
+
+def command_arguments(workflow, arguments):
+    replacements = {"{plugin_root}": str(PLUGIN_ROOT), "{repo}": str(workflow.root),
+                    "{artifact_dir}": str(workflow.directory / "artifacts"), "{task}": workflow.task}
+    return [re.sub(r"\{(?:plugin_root|repo|artifact_dir|task)\}", lambda m: replacements[m[0]], arg)
+            for arg in arguments]
+
+
+def check_script(workflow, spec, cwd, label):
+    argv = command_arguments(workflow, spec["argv"])
+    if len(argv) > 1 and re.fullmatch(r"python(?:3(?:\.\d+)?)?|bash|sh|node", Path(argv[0]).name):
+        script = argv[1]
+        if not script.startswith("-"):
+            require((cwd / script).is_file(), f"{label} script does not exist: {script}; update the task configuration")
+
+
+def check_mr_push(workflow, state, spec):
+    from .mr_checks import identity
+    argv = command_arguments(workflow, spec["argv"])
+    require(len(argv) == 4 and re.fullmatch(r"python(?:3(?:\.\d+)?)?", Path(argv[0]).name)
+            and (workflow.root / argv[1]).resolve() == PLUGIN_ROOT / "adapters/git_push.py"
+            and argv[2:] == ["--remote", "origin"] and spec["effect"] == "external",
+            "MR push needs the bundled Git adapter with --remote origin; check the task configuration")
+    urls = vcs.git(workflow.root, "remote", "get-url", "--push", "--all", "origin").splitlines()
+    for url in urls:
+        identity(workflow.root, state["mr"]["url"], origin=url)
+
+
+def preflight(workflow, state):
+    config = state["config"]
+    route = state["workflow"]
+    if route["entry"] == "review":
+        for stage in ("review", "integration"):
+            if route["enabled"][stage]:
+                for name in config["stage_checks"].get(stage, []):
+                    check_script(workflow, config["checks"][name], workflow.root, f"Check {name}")
+    spec = config["adapters"].get("push")
+    if route["enabled"]["push"] and route["entry"] == "review" and state.get("mr"):
+        require(state["review_context"].get("plan"), "MR delivery needs explicit acceptance evidence; set a review plan first")
+        require(spec, "MR delivery needs the bundled Git push adapter; configure it for this task")
+    if route["enabled"]["push"] and spec:
+        if state.get("mr"):
+            check_mr_push(workflow, state, spec)
+        check_script(workflow, spec, workflow.root, "Push adapter")
 
 
 def validate_response(response: object, stage: str) -> dict:
@@ -61,10 +108,11 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
             require(name == stage and module is None, "Adapters run only in their matching stage")
             if stage == "push":
                 from .gates import gate
-                gate(workflow)
+                gate(workflow, for_push=True)
                 if state.get("mr"):
                     require(state["branch"] == state["mr"]["source"],
                             "The push adapter must be on the reviewed MR source branch")
+                    check_mr_push(workflow, state, spec)
             elif spec["effect"] == "external":
                 from .design_guard import enforce
                 enforce(workflow, state)
@@ -85,6 +133,7 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
             require(vcs.branch(cwd) == item["branch"], "Module worktree branch changed")
         elif stage == "implement":
             raise HarnessError("Implementation checks need --module to bind them to the prepared checkout/worktree")
+        check_script(workflow, spec, cwd, f"{kind} {name}")
         running = [r for r in state["runs"] if r["status"] in {"running", "unresolved"} and
                    (r.get("module") == module or kind == "adapter")]
         require(not running, "A command is already in flight; inspect/recover it instead of duplicating effects")
@@ -136,6 +185,8 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
                    "stdout": str(directory / "stdout.log"), "stderr": str(directory / "stderr.log")}
         if capability_use:
             receipt["capability_id"] = capability_use["id"]
+        if kind == "check" and state.get("review_context", {}).get("plan"):
+            receipt["plan_revision"] = state["review_context"]["plan_revision"]
         if reusable:
             receipt["reuse_inputs"] = reusable
         if "budget" in spec and kind == "check":
@@ -149,6 +200,8 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
                    "idempotency_key": token,
                    "prior_results": [r.get("response") for r in state["runs"]
                                      if r["kind"] == "adapter" and r["status"] == "passed"]}
+        if stage == "push" and state.get("mr"):
+            request["expected_remote_head"] = state["mr"]["head"]
         if stage == "deploy":
             request["release"] = receipt["release"] = release
             receipt["decision"] = decision
@@ -171,17 +224,6 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
         environment["HARNESS_FINDINGS_FILE"] = str(directory / "findings.json")
     result = {"exit_code": None, "timed_out": False, "response": None, "error": None, "outcome": "unknown"}
     began = time.monotonic()
-    replacements = {"{plugin_root}": str(Path(__file__).resolve().parent.parent),
-                    "{repo}": str(workflow.root), "{artifact_dir}": str(workflow.directory / "artifacts"),
-                    "{task}": workflow.task}
-    def expand(arguments):
-        expanded = []
-        for arg in arguments:
-            for key, value in replacements.items():
-                arg = arg.replace(key, value)
-            expanded.append(arg)
-        return expanded
-
     def on_spawn(pid):
         with file_lock(workflow.lock_path):
             latest = workflow.load()
@@ -197,9 +239,10 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
             check_expiry(decision, result["dispatch_checked_at"])
             result["outcome"] = "unknown"
         result.update(executors.execute(provider=execution["command"], host=state["config"]["host"],
-                      run_id=run_id, argv=expand(spec["argv"]), cwd=cwd, environment=environment,
+                      run_id=run_id, argv=command_arguments(workflow, spec["argv"]), cwd=cwd, environment=environment,
                       timeout=spec.get("timeout_seconds", state["config"]["check_timeout_seconds"]),
-                      directory=directory, on_spawn=on_spawn, expand=expand))
+                      directory=directory, on_spawn=on_spawn,
+                      expand=lambda arguments: command_arguments(workflow, arguments)))
         if result["timed_out"]:
             # The bridge may have finished while the command it launched timed out.
             result["outcome"] = "unknown"
@@ -277,7 +320,7 @@ def run(workflow: Workflow, kind: str, name: str, *, authorization: str | None =
                 verify_snapshots(cwd, budget_inputs)
             except HarnessError as error:
                 receipt.update(status="failed", error=str(error))
-        if latest["config_hash"] != digest(workflow.config):
+        if latest["config_hash"] != digest(workflow.task_configuration(latest.get("task_config"))):
             receipt.update(status="failed", error="Configuration changed during command execution")
         if result["outcome"] == "unknown" and (kind == "adapter" or execution["command"] == "native"):
             receipt["status"] = "unresolved"

@@ -1,5 +1,6 @@
 """Codex feasibility contract and a code-bound acceptance ledger, not a test-count gate."""
 from collections import Counter
+import re
 import uuid
 
 from . import git as vcs
@@ -8,7 +9,8 @@ from .storage import file_lock, inside, read_json, snapshots, verify_snapshots
 
 
 def enabled(state):
-    return state["workflow"]["profile"] == "codex" and state["workflow"]["entry"] == "develop"
+    return bool(state.get("review_context", {}).get("plan")) or (
+        state["workflow"]["profile"] == "codex" and state["workflow"]["entry"] == "develop")
 
 
 def preview_checks(state):
@@ -31,12 +33,20 @@ def command_bindings(workflow, state):
             for name in names}
 
 
-def preview_cases(workflow, state):
-    names = preview_checks(state)
+def deferred_cases(workflow, state):
+    names = integration_exclusive_checks(state, review=bool(state.get("review_context", {}).get("plan")))
     if not names:
         return set()
     return {case["id"] for case in cases(workflow, state)
             if case["executor"] == "command" and case["check"] in names}
+
+
+def integration_exclusive_checks(state, *, review=False):
+    route = state["workflow"]
+    if review and route["enabled"]["integration"] and route["integration_position"] == "before_push":
+        checks = state["config"]["stage_checks"]
+        return set(checks.get("integration", ())) - set(checks.get("review", ()))
+    return preview_checks(state)
 
 
 def validate_tasks(modules, tasks):
@@ -92,10 +102,42 @@ def validate_intake(workflow, state, details, artifacts):
                     require(receipt["stage"] == "intake" and
                             receipt["epoch"] == state["stages"]["intake"]["epoch"],
                             "Critical risk needs a current intake probe, not an old unit-test receipt")
+    validate_scenarios(state, details)
+
+
+def validate_review_plan(state, plan):
+    require(isinstance(plan, dict) and set(plan) == {"decisions", "journey", "scenarios"},
+            "Review plan needs decisions, journey and scenarios")
+    decisions = plan["decisions"]
+    require(isinstance(decisions, list) and decisions, "Review plan needs versioned decisions")
+    accepted, declared = [], {}
+    for decision in decisions:
+        require(isinstance(decision, dict), "Review decision must be an object")
+        key = identifier(decision.get("id"))
+        require(key not in declared, f"Duplicate review decision {key}")
+        require(decision.get("status") in {"accepted", "open", "deferred", "superseded"},
+                f"Review decision {key} needs a status")
+        declared[key] = decision["status"]
+        nonempty(decision.get("statement"), "review decision.statement")
+        nonempty(decision.get("source"), "review decision.source (user message or decision artifact)")
+        if decision["status"] == "accepted":
+            accepted.append(key)
+    for decision in decisions:
+        replaced = strings(decision.get("supersedes", []), "review decision.supersedes", empty=True)
+        require(all(declared.get(key) == "superseded" and key != decision["id"] for key in replaced),
+                "A replaced decision must be present with status=superseded")
+    require(accepted, "Review plan needs at least one accepted decision")
+    validate_scenarios(state, {**plan, "acceptance": accepted}, review=True)
+    return accepted
+
+
+def validate_scenarios(state, details, *, review=False):
     scenarios = details.get("scenarios")
-    require(isinstance(scenarios, list) and scenarios, "Codex intake requires scenarios")
+    require(isinstance(scenarios, list) and scenarios, "Acceptance plan requires scenarios")
     covered, product, ids = set(), set(), set()
-    preview = preview_checks(state)
+    integration = integration_exclusive_checks(state, review=review)
+    integration_description = ("a pre-push integration check or a fresh after-push preview check" if review else
+                               "an after-push integration check without reuse")
     for case in scenarios:
         require(isinstance(case, dict), "Scenario must be an object")
         sid = identifier(case.get("id"))
@@ -112,8 +154,14 @@ def validate_intake(workflow, state, details, artifacts):
         require(case.get("executor") in {"command", "agent", "human"}, "Unknown scenario executor")
         if case["executor"] == "command":
             name = nonempty(case.get("check"), "scenario.check")
-            require(name in state["config"]["stage_checks"].get("review", []) or name in preview,
-                    "Scenario command must be a configured final review check or an after-push integration check without reuse")
+            require(name in state["config"]["stage_checks"].get("review", []) or name in integration,
+                    f"Scenario command must be a configured final review check or {integration_description}")
+            if review:
+                require(state["config"]["checks"][name].get("environment") == case["environment"],
+                        f"Review case {sid} needs a check configured for {case['environment']}")
+                marker = nonempty(case.get("marker"), "review case.marker")
+                require(re.fullmatch(r"[\w./:\[\]-]{3,256}", marker) and marker.lower() not in {"pass", "passed", "tests"},
+                        "Review case marker must name the executed assertion")
         elif case["executor"] == "human":
             nonempty(case.get("reason"), "human scenario.reason (why CLI/API/authorized automation cannot do it)")
             identifier(case.get("batch"))
@@ -171,6 +219,10 @@ def valid_check(workflow, state, run_id, name=None, *, code=None, finalized=Fals
     require(receipt["fingerprint"] == (code if code is not None else vcs.fingerprint(workflow.root)) and
             receipt["config_hash"] == state["execution_hash"] and
             receipt["cwd"] == str(workflow.root), "Case check is stale or belongs to another checkout")
+    if state.get("review_context", {}).get("plan"):
+        require(receipt.get("plan_revision") == state["review_context"]["plan_revision"] and
+                receipt["stage"] in {"review", "integration"} and receipt["epoch"] == state["stages"][receipt["stage"]]["epoch"],
+                "Review case needs a check from the current verification stage epoch")
     if name in preview_checks(state):
         require(receipt["stage"] == "integration" and receipt["epoch"] == state["stages"]["integration"]["epoch"]
                 and not receipt.get("reused_from"), "Preview needs a fresh check from the current integration stage")
@@ -182,6 +234,8 @@ def valid_check(workflow, state, run_id, name=None, *, code=None, finalized=Fals
 
 
 def cases(workflow, state):
+    if plan := state.get("review_context", {}).get("plan"):
+        return plan["scenarios"]
     if not enabled(state) or state["stages"]["intake"]["status"] != "done":
         return []
     return workflow.report_for(state, "intake")["details"]["scenarios"]
@@ -189,7 +243,9 @@ def cases(workflow, state):
 
 def latest(workflow, state, *, retry_failures=()):
     epoch = state["stages"]["intake"]["epoch"]
+    revision = state.get("review_context", {}).get("plan_revision")
     return {r["case"]: r for r in state.get("case_results", []) if r["intake_epoch"] == epoch
+            and r.get("plan_revision") == revision
             and r.get("check") not in retry_failures}
 
 
@@ -215,6 +271,14 @@ def result_status(workflow, state, case, result, code, checks, *, finalized=Fals
     return result["status"]
 
 
+def passed_cases(workflow, state, ids):
+    records = latest(workflow, state)
+    code = vcs.fingerprint(workflow.root)
+    checks = {}
+    return {c["id"] for c in cases(workflow, state) if c["id"] in ids and
+            result_status(workflow, state, c, records.get(c["id"]), code, checks, finalized=True) == "passed"}
+
+
 def progress(workflow, state, *, finalized=False, retry_failures=(), retry_stage=None, code=None, deferred=(),
              inputs_cache=None):
     try:
@@ -225,9 +289,9 @@ def progress(workflow, state, *, finalized=False, retry_failures=(), retry_stage
     if definitions and records and code is None:
         code = vcs.fingerprint(workflow.root)
     checks = {}  # Only this query shares validation; the next query checks evidence afresh.
-    preview = preview_checks(state)
+    integration = integration_exclusive_checks(state, review=bool(state.get("review_context", {}).get("plan")))
     items = [{"id": c["id"], "executor": c["executor"], "level": c["level"],
-              "required_by": "integration" if c["executor"] == "command" and c["check"] in preview else "review",
+              "required_by": "integration" if c["executor"] == "command" and c["check"] in integration else "review",
               "batch": c.get("batch"), "status": result_status(workflow, state, c, records.get(c["id"]), code, checks,
                                                                 finalized=finalized, retry_stage=retry_stage,
                                                                 inputs_cache=inputs_cache)}
@@ -260,16 +324,20 @@ def record_bodies(workflow, bodies):
         from .engine import current
         stage = current(state)
         definitions = {c["id"]: c for c in cases(workflow, state)}
+        plan_revision = state.get("review_context", {}).get("plan_revision")
         code, checks, artifacts, results = vcs.fingerprint(workflow.root), {}, {}, []
         for body in bodies:
             case = definitions.get(body.get("case"))
-            require(case, "Unknown case in the current Codex intake")
+            require(case, "Unknown case in the current acceptance plan")
             status = body.get("status")
             require(stage in {"implement", "review", "integration"} or
                     (stage is None and status in {"failed", "blocked"}),
                     "Record cases during implementation or verification (post-delivery failures remain recordable)")
             require(status in {"passed", "failed", "blocked", "waived"}, "Invalid case status")
             nonempty(body.get("summary"), "case result.summary")
+            if plan_revision is not None and status == "passed":
+                require(body.get("environment") == case["environment"], "Result environment does not match the review case")
+                nonempty(body.get("observed"), "case result.observed (actual outcome)")
             paths = tuple(strings(body.get("artifacts"), "case result.artifacts"))
             if paths not in artifacts:
                 artifacts[paths] = snapshots(workflow.root, list(paths))
@@ -284,11 +352,17 @@ def record_bodies(workflow, bodies):
                     checks[key] = valid_check(workflow, state, run_id, case["check"], code=code)
                 receipt = checks[key]
                 require(receipt["stage"] in {"implement", "review", "integration"}, "Feasibility is not final product verification")
+                if plan_revision is not None:
+                    from .review_scope import executed
+                    require(executed(workflow.root, [receipt], case["marker"]),
+                            f"Review case {case['id']} assertion {case['marker']} did not pass in this check")
                 if evidence != receipt["evidence"]:
                     evidence.extend(receipt["evidence"])
             results.append({"id": uuid.uuid4().hex, "case": case["id"], "status": status,
                             "summary": body["summary"], "check": body.get("check"), "actor": body.get("actor", "codex"),
                             "authorization": body.get("authorization"), "evidence": evidence,
+                            "plan_revision": plan_revision, "environment": body.get("environment"),
+                            "observed": body.get("observed"),
                             "intake_epoch": state["stages"]["intake"]["epoch"], "at": now(),
                             "fingerprint": code, "config_hash": state["execution_hash"]})
         state.setdefault("case_results", []).extend(results)
@@ -305,9 +379,8 @@ def record_bodies(workflow, bodies):
 
 def closure(workflow, state, *, stage="integration", finalized=False, retry_failures=(), retry_stage=None, code=None,
             inputs_cache=None):
-    # A preview result must neither block the prerequisite push nor become evidence of
-    # its earlier review. Integration still closes the entire ledger on every epoch.
-    deferred = preview_cases(workflow, state) if stage == "review" else set()
+    # Integration-only cases have their own stage gate. Review closes the cases it can verify.
+    deferred = deferred_cases(workflow, state) if stage == "review" else set()
     result = progress(workflow, state, finalized=finalized, retry_failures=retry_failures,
                       retry_stage=retry_stage, code=code, deferred=deferred, inputs_cache=inputs_cache)
     require((result["total"] or deferred) and result["remaining"] == 0,

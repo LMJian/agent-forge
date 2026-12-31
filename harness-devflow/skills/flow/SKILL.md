@@ -36,7 +36,9 @@ instructions and user limits on reads, GUI, delegation and external actions.
   Use `action.verify_and_finish` after edits. Keep separate review and all required
   stages. [Short path](references/runtime.md#short-local-path). Push only → `--target pushed`.
 - Existing diff → `start-review --goal ... --base REF --acceptance ...`. For an MR use
-  `--mr URL` or offline `--target-ref REF` and disclose missing CI. For observation-only
+  `--mr URL` or offline `--target-ref REF` and disclose missing CI. For an authorized MR push,
+  use `--review-plan FILE --target pushed` and the linked Git adapter. Use `--task-config FILE`
+  if the current task needs different checks or adapters. For observation-only
   changes add `--observation` on either entry. Separate mixed goals. See [scope](../../references/review-scope.md).
 - Branch creation, switching, naming a detached checkout or using another worktree requires
   [explicit consent](../../references/branch-consent.md). Bind it with `authorize-branch`.

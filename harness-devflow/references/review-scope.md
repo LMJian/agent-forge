@@ -7,6 +7,64 @@ Verify the target and source before starting. If only local inspection is author
 or available, use `--target-ref origin/main` and identify remote checks as unverified.
 For a local patch use `--base`. A patch base never narrows a linked review.
 
+## Pin the effective decisions and verification
+
+Use `--review-plan FILE` for an existing MR that will be pushed. Local reviews may also
+use a plan. A plain `--acceptance` remains available for focused local inspection. Build
+the plan from the latest confirmed decisions and stable source references. Keep stale
+document language, proposed options and deferred decisions visible with their own status.
+Do not add them to the scenarios' acceptance lists.
+
+The plan uses the same `journey` and `scenarios` as Codex intake. Its accepted decision
+IDs serve as acceptance IDs. A minimal plan:
+
+```json
+{
+  "decisions": [
+    {"id": "old-admission", "status": "superseded", "statement": "Check authorization before enqueue", "source": "Earlier design revision"},
+    {"id": "consume-auth", "status": "accepted", "statement": "Require current authorization in the storage consumer", "source": "User decision at the review meeting", "supersedes": ["old-admission"]}
+  ],
+  "journey": {
+    "entry": "Consume a previously queued report",
+    "terminal_outcome": "Revoked users' reports are never stored",
+    "steps": [{"id": "write", "outcome": "Do not write after revoke", "acceptance": ["consume-auth"], "proof": "runtime"}]
+  },
+  "scenarios": [
+    {"id": "revoke", "level": "product", "executor": "command", "acceptance": ["consume-auth"],
+     "procedure": "Enqueue while allowed, revoke, then consume", "expected": "No store write",
+     "oracle": "Current authorization at write time", "steps": ["write"], "proof": "runtime",
+     "environment": "local-fixture", "check": "queue-e2e", "marker": "TestRejectsRevokedReport"}
+  ]
+}
+```
+
+Give each command case a specific success marker and match the check's `environment` and
+`proof`. A green process without the passing assertion leaves the case blocked. For manual
+results, record the actual observation, source artifact and environment. A scoped user waiver
+is visible as a waiver and expires when the plan changes. Use
+`configure-review --review-plan FILE --reason ...` to record a new decision in the same task.
+The runtime keeps the previous plan and invalidates its case results and downstream stages.
+Run acceptance checks again after changing the plan, including checks that normally allow reuse.
+A check assigned only to integration is required at that stage. Integration runs before push
+by default. Select `--integration-position after_push` for an authorized preview workflow.
+
+For an asynchronous write, test the old task arriving after a newer commit, a partially
+applied write and retry, and the authoritative read after index refresh. For authorization,
+exercise changes between enqueue and consume, during output review, and between pages when
+applicable. For a changed retention policy, test both query and cleanup with old data. Choose
+only the applicable boundaries. Real broker routing, deployed consumer version, live mapping,
+model configuration and dependency permissions need evidence in that target environment.
+Keep such cases separate from synthetic local runs. Record the concrete identifier that
+connects the write, projection and read, rather than assuming an ACK proves the final result.
+
+Use `--task-config FILE` on `start` or `start-review` to override `checks`, `stage_checks`
+and `adapters` without editing project defaults. Each supplied section replaces that section
+for this task. The task stores a snapshot and `sync-config --task-config FILE --reason ...`
+replaces it explicitly. A linked MR push uses the bundled Git adapter with `--remote origin`.
+To change a plan and its check names or environment together, pass both files to `configure-review`.
+Existing-change review preflights its checks and linked destination. Development checks
+validate their script path when they run in the owning checkout, where the script may be new.
+
 ## Review source and decisions
 
 Run `review-scope` after edits. Its id covers the base, code, acceptance, intake field map and risks.

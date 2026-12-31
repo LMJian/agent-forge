@@ -75,6 +75,7 @@ def verify(workflow, module=None, fresh=False):
     names = ordered_checks(state, module)
     require(names, "Configure real verification commands first")
     results = []
+    missing_cases = []
     for name in names:
         receipt = None
         state = workflow.load()
@@ -96,16 +97,30 @@ def verify(workflow, module=None, fresh=False):
                                        "findings_count": len(receipt["analysis"]["findings"])}
         if module is None and receipt["status"] in {"passed", "failed"}:
             from .quality import cases, record_bodies
-            bodies = [{"case": case["id"], "status": receipt["status"], "check": receipt["id"],
-                       "summary": ("Configured acceptance command passed: " + case["expected"]
-                                   if receipt["status"] == "passed" else "Configured acceptance command failed"),
-                       "artifacts": [e["path"] for e in receipt["evidence"]]}
-                      for case in cases(workflow, workflow.load())
-                      if case["executor"] == "command" and case["check"] == name]
+            from .review_scope import executed
+            bodies = []
+            for case in cases(workflow, state):
+                if case["executor"] != "command" or case["check"] != name:
+                    continue
+                status = receipt["status"]
+                observed = "Configured acceptance command failed"
+                if status == "passed":
+                    if not state.get("review_context", {}).get("plan"):
+                        observed = "Configured acceptance command passed: " + case["expected"]
+                    elif executed(workflow.root, [receipt], case["marker"]):
+                        observed = f"Assertion {case['marker']} passed in the {case['environment']} check"
+                    else:
+                        status = "blocked"
+                        missing_cases.append(case["id"])
+                        observed = f"No passing assertion for {case['marker']} in the check output"
+                bodies.append({"case": case["id"], "status": status, "check": receipt["id"],
+                               "summary": observed, "observed": observed, "environment": case["environment"],
+                               "artifacts": [e["path"] for e in receipt["evidence"]]})
             if bodies:
                 record_bodies(workflow, bodies)
         if receipt["status"] != "passed":
             return {"status": receipt["status"], "checks": results, "remaining": names[len(results):]}
-    return {"status": "passed", "checks": results, "remaining": [],
+    return {"status": "blocked" if missing_cases else "passed", "checks": results, "remaining": [],
+            **({"missing_cases": missing_cases} if missing_cases else {}),
             "executed": sum(r["reused_from"] is None for r in results),
             "reused": sum(r["reused_from"] is not None for r in results)}

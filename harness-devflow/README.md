@@ -40,7 +40,9 @@ Go 契约自动检查另需本地 Go 工具链，只使用标准库，不下载�
 完成审查或通过推送检查。语法提示有覆盖限制，不代表自动找出了所有业务问题；详见
 [部分失败与依赖结果审查](references/behavior-review.md)。
 
-审查已有 MR 时用 `start-review --mr URL`，离线用 `--target-ref`。`review-scope` 列出完整差异中的风险，
+审查已有 MR 时用 `start-review --mr URL`，离线用 `--target-ref`。需要推送的 MR 审查用
+`--review-plan` 绑定最终决策和逐项验收，用 `--task-config` 指定任务验证命令或推送适配器。
+`review-scope` 列出完整差异中的风险，
 `review-origin` 核对旧协议和历史样本的来源。推送后用 `mr-status` 按提交核对远端 CI。
 详见[跨仓审查和证据要求](references/review-scope.md)。
 

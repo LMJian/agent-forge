@@ -76,12 +76,17 @@ def parser() -> argparse.ArgumentParser:
     start.add_argument("--goal", required=True)
     start.add_argument("--base")
     start.add_argument("--next", action="store_true", help="Enter the first stage and return its work packet")
+    start.add_argument("--task-config", type=Path, help="Snapshot task-local checks and adapters from JSON")
     add_workflow_flags(start)
     review = commands.add_parser("start-review", help="Review existing changes without manufacturing development history")
     review.add_argument("--goal", required=True)
     review.add_argument("--base", help="Explicit review baseline; must be an ancestor")
-    review.add_argument("--acceptance", action="append", required=True)
+    acceptance = review.add_mutually_exclusive_group(required=True)
+    acceptance.add_argument("--acceptance", action="append")
+    acceptance.add_argument("--review-plan", type=Path, help="JSON decisions and executable acceptance plan")
+    review.add_argument("--task-config", type=Path, help="Snapshot task-local checks and adapters from JSON")
     review.add_argument("--target", choices=TARGETS, default="local")
+    review.add_argument("--integration-position", choices=("before_push", "after_push"))
     for entry in (start, review):
         entry.add_argument("--observation", action="store_true",
                            help="Verify instrumentation preserves business behavior and I/O")
@@ -120,6 +125,10 @@ def parser() -> argparse.ArgumentParser:
     configure = commands.add_parser("configure-flow", help="Change task scope with recorded evidence invalidation")
     configure.add_argument("--reason", required=True)
     add_workflow_flags(configure)
+    review_config = commands.add_parser("configure-review", help="Replace confirmed review decisions and invalidate their previous evidence")
+    review_config.add_argument("--review-plan", required=True, type=Path)
+    review_config.add_argument("--task-config", type=Path, help="Update the plan and its checks together")
+    review_config.add_argument("--reason", required=True)
     plan = commands.add_parser("plan")
     plan.add_argument("--tasks", required=True, help="JSON mapping module IDs to concrete task lists")
     prepare_cap = commands.add_parser("use-skill", help="Select and snapshot a skill; the agent executes its method")
@@ -136,8 +145,9 @@ def parser() -> argparse.ArgumentParser:
     previews.add_argument("--brief", action="store_true", help="Read a named task or the unique active task on this branch without advancing")
     previews.add_argument("--packet", action="store_true", help="Preview the full current work packet without writing")
     commands.add_parser("next", help="Advance the task and return a packet (writes state)")
-    for name in ("merge-wave", "gate"):
-        commands.add_parser(name)
+    commands.add_parser("merge-wave")
+    gate = commands.add_parser("gate", help="Verify review readiness or check the full push prerequisites")
+    gate.add_argument("--for-push", action="store_true")
     submit = commands.add_parser("submit", help="Validate the current stage result and build its evidence envelope")
     submit.add_argument("--result", required=True)
     submit.add_argument("--next", action="store_true", help="Return the next work packet after a successful submission")
@@ -175,6 +185,8 @@ def parser() -> argparse.ArgumentParser:
     for name in ("abort", "sync-config", "bind-branch"):
         cmd = commands.add_parser(name)
         cmd.add_argument("--reason", required=True)
+        if name == "sync-config":
+            cmd.add_argument("--task-config", type=Path, help="Replace this task's configuration snapshot")
     for name in ("run-check", "run-adapter"):
         cmd = commands.add_parser(name)
         cmd.add_argument("name")
@@ -198,7 +210,8 @@ def parser() -> argparse.ArgumentParser:
     export = commands.add_parser("export")
     export.add_argument("--output", required=True)
     commands.add_parser("install-git-hook")
-    commands.add_parser("check-push")
+    push_check = commands.add_parser("check-push")
+    push_check.add_argument("--remote-url", help="Git hook destination, passed as its second argument")
     drift = commands.add_parser("design-check", help="Scan actual contract drift against the pinned task baseline")
     drift.add_argument("--proposal", help="JSON files map with proposed full contents/null deletions; does not edit product files")
     drift.add_argument("--output", help="New immutable JSON artifact under this task's artifacts directory")
@@ -323,7 +336,7 @@ def execute(args: argparse.Namespace) -> dict:
     if args.command == "install-git-hook":
         return gates.install(root, PLUGIN_ROOT)
     if args.command == "check-push":
-        return gates.check_push(root, sys.stdin.read())
+        return gates.check_push(root, sys.stdin.read(), remote_url=args.remote_url)
     if args.command == "knowledge-search":
         return knowledge.search(root, args.query, args.limit)
     if args.command in {"link-repositories", "repositories-status", "record-group-check"}:
@@ -343,13 +356,19 @@ def execute(args: argparse.Namespace) -> dict:
     cmd = args.command
     if cmd == "start":
         result = w.start(args.goal, args.base, options=selected_options(args), mr=args.mr,
-                         target_ref=args.target_ref, observation=args.observation)
+                         target_ref=args.target_ref, observation=args.observation,
+                         task_config=read_json(inside(root, args.task_config)) if args.task_config else None)
         return follow_up(w, "Task created") if args.next else result
     if cmd == "start-review":
         require(args.base or args.mr or args.target_ref, "Specify --base, --target-ref, or --mr")
-        return w.start(args.goal, args.base, options={"entry": "review", "profile": "light", "target": args.target,
-                       "stages": {name: False for name in ("design", "design_audit", "test_design", "design_approval", "interfaces")}},
-                       acceptance=args.acceptance, mr=args.mr, target_ref=args.target_ref, observation=args.observation)
+        options = {"entry": "review", "profile": "light", "target": args.target,
+                   "stages": {name: False for name in ("design", "design_audit", "test_design", "design_approval", "interfaces")}}
+        if args.integration_position:
+            options["integration_position"] = args.integration_position
+        return w.start(args.goal, args.base, options=options,
+                       acceptance=args.acceptance, mr=args.mr, target_ref=args.target_ref, observation=args.observation,
+                       task_config=read_json(inside(root, args.task_config)) if args.task_config else None,
+                       review_plan=read_json(inside(root, args.review_plan)) if args.review_plan else None)
     if cmd in ("review-scope", "mr-status", "review-origin"):
         from . import mr_checks, review_scope
         state = w.load(active=False)
@@ -379,6 +398,9 @@ def execute(args: argparse.Namespace) -> dict:
         return record(w, args.result)
     if cmd == "configure-flow":
         return w.configure_flow(selected_options(args), args.reason)
+    if cmd == "configure-review":
+        return w.sync_config(args.reason, review_plan=read_json(inside(root, args.review_plan)),
+                             task_config=read_json(inside(root, args.task_config)) if args.task_config else None)
     if cmd == "status":
         return guidance.inspect(w, full_packet=args.packet, brief=args.brief)
     if cmd == "design-check":
@@ -412,7 +434,9 @@ def execute(args: argparse.Namespace) -> dict:
         return w.approve(args.stage, args.actor, args.note, decision=decision_object(args.decision, "--decision"))
     if cmd in {"skip", "fail", "reopen"}:
         return getattr(w, cmd)(args.stage, args.reason)
-    if cmd in {"abort", "sync-config", "bind-branch"}:
+    if cmd == "sync-config":
+        return w.sync_config(args.reason, task_config=read_json(inside(root, args.task_config)) if args.task_config else None)
+    if cmd in {"abort", "bind-branch"}:
         return getattr(w, cmd.replace("-", "_"))(args.reason)
     if cmd == "plan":
         return w.plan(args.tasks)
@@ -453,7 +477,7 @@ def execute(args: argparse.Namespace) -> dict:
     if cmd == "merge-wave":
         return worktrees.merge_wave(w)
     if cmd == "gate":
-        return gates.gate(w)
+        return gates.gate(w, for_push=args.for_push)
     if cmd == "record-monitor":
         with file_lock(w.lock_path):
             state = w.load()
@@ -540,6 +564,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         if args.command == "design-check" and result.get("status") == "blocked":
             return 2
+        if args.command == "verify" and result.get("missing_cases"):
+            return 1
         return 1 if result.get("status") in {"failed", "unresolved", "needs_configuration"} else 0
     except (HarnessError, OSError, ValueError, KeyError, TypeError) as error:
         print(json.dumps({"status": "blocked", "error": str(error)}, ensure_ascii=False), file=sys.stderr)
